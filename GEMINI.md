@@ -28,3 +28,14 @@
 ## 6. Truth Barrier & Notion Export Protection (Immutable Ground Truth)
 - **Notion Export Archive (`C:\Users\talls\Documents\Notion_Export\`):** This directory is an immutable, read-only historical ground truth archive. It must NEVER be edited, modified, renamed, or deleted.
 - **No Ingestion of Past Chat Lore:** Never treat unverified past conversation transcripts, automated chat summaries, or old scratch files as brand truth. All factual context must come exclusively from verified SSOT documents (`Notion_Export`, audited `stevan-central-context/SKILL.md`, and direct confirmation from Stevan).
+
+## 7. Rebuild Law, Digital House Architecture & Verified Asset Lock (Mandatory)
+- **Master Law File:** Read `C:\Users\talls\Documents\_STEVAN_COLLINS_LAZICH_BRAIN\01_TALLSLIMCOLLINS\05_TallSlimCollins_Law_and_Asset_Lock.md` before making any website or asset changes.
+- **One Front Door → LIFELINE & BLOODLINE:** Keep Stevan's existing visual design, scrapbook presentation, inward-opening story cards, and 4-era interactive timeline (`timeline-dossier.html`). Structure the site around **One Front Door** (1 primary rotating dispatch) leading into **LIFELINE** (stories, timeline, scrapbook, dispatch signup) and **BLOODLINE** (the 5 commercial Collection Points).
+- **Storefront Naming & URL Law:**
+  1. **Artist Shop:** `https://tallslimcollins.shop` — **NEVER** call it "Threadless" or "Threadless Store".
+  2. **NAVETS LAZICH:** `https://navets.tallslimcollins.shop` — Use `assets/logos/navets-logo-500x500.png` and `assets/logos/navets-brand-card-crest.png`. Background color is **Deep Sage** (`#517A71`), **NEVER** cyan-teal (`navets-botanical-banner.png` is BANNED).
+  3. **PopUpCollins:** `https://popup.tallslimcollins.shop` — Use `assets/logos/popupcollins-ticket-logo.png` and `assets/logos/popupcollins-round-seal.png`.
+  4. **Large-Scale Stretched Fabric Wall Art:** Clearly separate original work for sale in Memphis (*"Put Out to Pasture"* — `assets/workshop-fabric-art/put-out-to-pasture-print.png`) from custom client printing & deep wood cross-braced gallery stretcher framing (`assets/workshop-fabric-art/custom-stretcher-frame-build.jpg`, `custom-fabric-wrap-back.jpg`, `workshop-completed-client-frames.jpg`). Never claim customer-supplied commission imagery as Stevan's original retail art.
+  5. **Custom Graphic Design & Business Merch for Others:** Focus on real items and direct custom design/merch inquiry; leave unreviewed first-pass garment lists untouched.
+- **Banned Files:** Never use anything inside `_archive_rejected_oct28/` (`preview-simplified.html`, `BANNED-vintage-swallow-studio-poster.png`, `BANNED-vintage-design-merch-poster.png`).
