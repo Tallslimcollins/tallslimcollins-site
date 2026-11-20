@@ -1,70 +1,130 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://tallslimcollins.com/</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>https://tallslimcollins.com/timeline-dossier.html</loc>
-    <lastmod>2026-11-02</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/counter1/00-decadence-manor-design.webp</image:loc>
+      <image:title>Decadence Manor — Memphis Lost Midtown Wearable Art by Stevan Collins Lazich</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/counter1/01-antenna-club-design.webp</image:loc>
+      <image:title>The Antenna Club — 1588 Madison Ave Memphis Wearable Art</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/counter1/02-babylon-cafe-design.webp</image:loc>
+      <image:title>Babylon Café — 1783 Union Rear Memphis Wearable Art</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/counter1/03-cooper-young-design.webp</image:loc>
+      <image:title>Cooper-Young — 901 Neighborhood Series Memphis Apparel</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/counter1/04-shop-dog-apprentice-design.webp</image:loc>
+      <image:title>Shop Dog Society — Apprentice Design by TallSlimCollins</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/counter1/05-central-gardens-design.webp</image:loc>
+      <image:title>Central Gardens Memphis — 901 Neighborhood Series Design</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/counter1/06-memphis-tigers-design.webp</image:loc>
+      <image:title>Memphis Tigers Traditional Flash Banner Design by TallSlimCollins</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/storefronts/navets-flapper-bomber-front-back.webp</image:loc>
+      <image:title>NAVETS LAZICH Flapper Scroll Cut-and-Sew Bomber Jacket</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/storefronts/navets-tiki-bomber.webp</image:loc>
+      <image:title>NAVETS TIKI Floral Cut-and-Sew Bomber Jacket</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/storefronts/navets-cloisonne-leggings.webp</image:loc>
+      <image:title>NAVETS Cloisonné Botanical Movement Leggings</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/storefronts/popup-sivad-hoodie.webp</image:loc>
+      <image:title>PopUpCollins SIVAD Love and Curses Full-Zip Hoodie</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/storefronts/popup-sivad-poker-cards.webp</image:loc>
+      <image:title>PopUpCollins SIVAD Love and Curses Collector Poker Cards</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/storefronts/popup-killer-hoodie.webp</image:loc>
+      <image:title>PopUpCollins THE KILLER Vampire Series Apparel</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/workshop-fabric-art/flax-and-fern-show-5117.webp</image:loc>
+      <image:title>Custom Large-Scale Stretched Fabric Wall Art Installation by Stevan Collins Lazich</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://tallslimcollins.com/assets/client-design/barbie-brice-dolphin-er-logo-approved.webp</image:loc>
+      <image:title>Custom Graphic Design — Dolphin ER Monogram by Stevan Collins Lazich</image:title>
+    </image:image>
   </url>
   <url>
     <loc>https://tallslimcollins.com/custom-wall-art.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
+    <priority>0.95</priority>
   </url>
   <url>
     <loc>https://tallslimcollins.com/custom-merch-design.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.95</priority>
+  </url>
+  <url>
+    <loc>https://tallslimcollins.com/timeline-dossier.html</loc>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://tallslimcollins.com/story-decadence-manor.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
   <url>
     <loc>https://tallslimcollins.com/story-dancing-jimmy.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
   <url>
     <loc>https://tallslimcollins.com/story-babylon-cafe.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
   <url>
     <loc>https://tallslimcollins.com/story-antenna-club.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
   <url>
     <loc>https://tallslimcollins.com/story-coiffure-deluxe.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
   <url>
     <loc>https://tallslimcollins.com/collection-shop-dog.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
   <url>
     <loc>https://tallslimcollins.com/collection-root-revival.html</loc>
-    <lastmod>2026-11-02</lastmod>
+    <lastmod>2026-11-20</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
 </urlset>
-

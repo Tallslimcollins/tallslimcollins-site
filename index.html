@@ -33,7 +33,7 @@
         "url": "https://tallslimcollins.com/",
         "image": "https://tallslimcollins.com/assets/logos/tsc-circle-wrench-brush-header.png",
         "email": "mailto:info@tallslimcollins.com",
-        "jobTitle": "Artist, Designer & Creative Studio Founder",
+        "jobTitle": "Artist, Graphic Designer & Creative Studio Founder",
         "address": {
           "@type": "PostalAddress",
           "addressLocality": "Memphis",
@@ -52,22 +52,85 @@
         ]
       },
       {
-        "@type": "ProfessionalService",
+        "@type": ["ProfessionalService", "ArtGallery", "Store"],
         "@id": "https://tallslimcollins.com/#studio",
-        "name": "TallSlimCollins Design & Studio",
+        "name": "TallSlimCollins",
+        "alternateName": "TallSlimCollins Studio",
         "founder": { "@id": "https://tallslimcollins.com/#stevan" },
         "url": "https://tallslimcollins.com/",
         "logo": "https://tallslimcollins.com/assets/logos/tsc-circle-wrench-brush-header.png",
         "image": "https://tallslimcollins.com/assets/logos/tallslimcollins-share-card-2026.jpg?v=7",
         "email": "info@tallslimcollins.com",
-        "description": "Original Memphis wearable flash art, NAVETS cut-and-sew textiles, PopUpCollins after-hours drops, custom large-scale stretched fabric wall art, and custom graphic design & merchandise.",
+        "description": "Custom large-scale stretched fabric wall art for clients, custom graphic design and branded merchandise, original Memphis wearable flash art on Threadless, NAVETS cut-and-sew studio outerwear, and PopUpCollins after-hours drops by Stevan Collins Lazich in Memphis, TN.",
         "address": {
           "@type": "PostalAddress",
           "addressLocality": "Memphis",
           "addressRegion": "TN",
           "addressCountry": "US"
         },
-        "areaServed": "Memphis, TN and Worldwide"
+        "areaServed": [
+          { "@type": "City", "name": "Memphis" },
+          { "@type": "Place", "name": "Midtown Memphis" },
+          { "@type": "Place", "name": "Cooper-Young, Memphis, TN" },
+          { "@type": "Place", "name": "Central Gardens, Memphis, TN" },
+          { "@type": "Country", "name": "United States" }
+        ],
+        "hasOfferCatalog": {
+          "@type": "OfferCatalog",
+          "name": "TallSlimCollins Art, Graphic Design & Merch Storefronts",
+          "itemListElement": [
+            {
+              "@type": "Offer",
+              "itemOffered": {
+                "@type": "Service",
+                "name": "Custom Large-Scale Stretched Fabric Wall Art",
+                "url": "https://tallslimcollins.com/custom-wall-art.html",
+                "image": "https://tallslimcollins.com/assets/workshop-fabric-art/flax-and-fern-show-5117.webp",
+                "description": "Custom monumental stretched-fabric acoustic wall art commissions built on heavy timber stretcher frames for homes, offices, and hospitality spaces."
+              }
+            },
+            {
+              "@type": "Offer",
+              "itemOffered": {
+                "@type": "Service",
+                "name": "Custom Graphic Design, Visual Identity & Branded Merch",
+                "url": "https://tallslimcollins.com/custom-merch-design.html",
+                "image": "https://tallslimcollins.com/assets/client-design/barbie-brice-dolphin-er-logo-approved.webp",
+                "description": "Custom logos, monograms, print collateral, business cards, restaurant and bar staff apparel, band merch, and company gifts."
+              }
+            },
+            {
+              "@type": "Offer",
+              "itemOffered": {
+                "@type": "CollectionPage",
+                "name": "TallSlimCollins Artist Shop on Threadless — Memphis Stories & Lost Midtown Apparel",
+                "url": "https://tallslimcollins.threadless.com",
+                "image": "https://tallslimcollins.com/assets/counter1/00-decadence-manor-design.webp",
+                "description": "Original Memphis trade-flash wearable art featuring Decadence Manor, The Antenna Club, Babylon Café, Cooper-Young, Central Gardens, Shop Dog Society, and Memphis Tigers."
+              }
+            },
+            {
+              "@type": "Offer",
+              "itemOffered": {
+                "@type": "CollectionPage",
+                "name": "NAVETS — Cut-and-Sew Studio Pop-Up Shop",
+                "url": "https://navets.tallslimcollins.shop",
+                "image": "https://tallslimcollins.com/assets/storefronts/navets-flapper-bomber-front-back.webp",
+                "description": "Authored cut-and-sew bomber jackets, Cloisonné movement leggings, and studio textiles at navets.tallslimcollins.shop."
+              }
+            },
+            {
+              "@type": "Offer",
+              "itemOffered": {
+                "@type": "CollectionPage",
+                "name": "PopUpCollins — After-Hours Memphis Lore Pop-Up Shop",
+                "url": "https://popup.tallslimcollins.shop",
+                "image": "https://tallslimcollins.com/assets/storefronts/popup-sivad-hoodie.webp",
+                "description": "Late-night Memphis broadcast lore apparel and goods including SIVAD Love & Curses hoodies and poker cards and The Killer vampire series at popup.tallslimcollins.shop."
+              }
+            }
+          ]
+        }
       }
     ]
   }
