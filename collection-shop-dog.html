@@ -727,7 +727,7 @@
           <li><a href="index.html#hero-release">Dispatches</a></li>
           <li><a href="index.html#counter-1">The Work</a></li>
           <li><a href="index.html#counter-2">The Objects</a></li>
-          <li><a href="timeline-dossier.html">The Archive</a></li>
+          <li><a href="timeline-dossier.html">Archive</a></li>
           <li><a href="https://tallslimcollins.shop" target="_blank" rel="noopener" class="nav-cta">
             Artist Shop
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
@@ -754,7 +754,7 @@
       <p class="collection-tagline">Dedicated to the faithful studio supervisors snoozing in sawdust beneath workbenches and keeping watch over honest work.</p>
       <div class="hero-stats">
         <span>◆ 6 Signature Design Artifacts</span>
-        <span>◆ 299+ Synced Physical Products</span>
+        <span>◆ 299+ Apparel, Prints &amp; Goods</span>
         <span>◆ Wearable Bandanas, Heavy Tees &amp; Canvas Totes</span>
       </div>
     </div>
@@ -967,13 +967,42 @@
         &copy; 2026 Stevan Collins Lazich · TallSlimCollins &trade; · 901 · Made in Memphis
       </div>
       <div>
-        <a href="index.html" style="margin-right: 14px;">Home Portal</a>
+        <a href="index.html" style="margin-right: 14px;">Home</a>
         <a href="collection-root-revival.html" style="margin-right: 14px;">Root Revival</a>
-        <a href="timeline-dossier.html" style="margin-right: 14px;">The Archive</a>
-        <a href="https://tallslimcollins.threadless.com/collections/shop-dog-society-by-tallslimcollins" target="_blank" rel="noopener">Artist Shop Collection</a>
+        <a href="timeline-dossier.html" style="margin-right: 14px;">Archive</a>
+        <a href="https://tallslimcollins.threadless.com/collections/shop-dog-society-by-tallslimcollins" target="_blank" rel="noopener" style="margin-right: 14px;">Artist Shop Collection</a><a href="mailto:info@tallslimcollins.com?subject=TallSlimCollins%20Studio%20Inquiry">info@tallslimcollins.com</a>
       </div>
     </div>
   </footer>
 
+  <script>
+    (function() {
+      document.addEventListener('click', function(e) {
+        var link = e.target && e.target.closest ? e.target.closest('a[href^="mailto:"]') : null;
+        if (!link) return;
+        var href = link.getAttribute('href') || '';
+        var parts = href.replace(/^mailto:/i, '').split('?');
+        var to = decodeURIComponent(parts[0] || 'info@tallslimcollins.com');
+        var params = new URLSearchParams(parts[1] || '');
+        var su = params.get('subject') || 'TallSlimCollins Studio Inquiry';
+        var body = params.get('body') || '';
+        var gmailUrl = 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(to) + '&su=' + encodeURIComponent(su) + (body ? '&body=' + encodeURIComponent(body) : '');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(to).catch(function(){});
+        }
+        var oldToast = document.getElementById('tsc-mailto-toast');
+        if (oldToast) oldToast.remove();
+        var toast = document.createElement('div');
+        toast.id = 'tsc-mailto-toast';
+        toast.setAttribute('role', 'status');
+        toast.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9999;background:#121212;color:#F4F1EA;border:1.5px solid #C5A059;border-radius:6px;padding:12px 18px;font-family:monospace,sans-serif;font-size:0.80rem;box-shadow:0 10px 28px rgba(0,0,0,0.35);display:flex;align-items:center;gap:12px;flex-wrap:wrap;max-width:92vw;';
+        toast.innerHTML = '<span>&#9993; Opening email to <strong style="color:#DFC08C;">' + to + '</strong> (copied)</span>' +
+          '<a href="' + gmailUrl + '" target="_blank" rel="noopener" style="background:#C5A059;color:#121212;padding:5px 10px;border-radius:4px;font-weight:700;text-decoration:none;white-space:nowrap;">Compose in Gmail &nearr;</a>' +
+          '<button type="button" aria-label="Close" style="background:transparent;border:none;color:#F4F1EA;cursor:pointer;font-size:1rem;line-height:1;padding:0 4px;" onclick="this.parentElement.remove()">&times;</button>';
+        document.body.appendChild(toast);
+        setTimeout(function() { if (toast && toast.parentElement) toast.remove(); }, 10000);
+      });
+    })();
+  </script>
 </body>
 </html>
