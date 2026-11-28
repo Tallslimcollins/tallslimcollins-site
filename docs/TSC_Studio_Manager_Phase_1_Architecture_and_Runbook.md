@@ -6,81 +6,89 @@
 
 ---
 
-## 1. Existing Repository & Hosting Assessment
+## 1. Existing Repository & Hosting Capabilities Comparison
 
-1. **Current Production Hosting:**
-   - `tallslimcollins.com` resolves to GitHub Pages (`185.199.108.153` – `185.199.111.153`) served directly from the `main` branch via `CNAME` (`tallslimcollins.com`) and `.nojekyll`.
-   - The front-end is zero-framework static HTML5/CSS3/vanilla JS with embedded Schema.org JSON-LD (`LocalBusiness`, `ArtGallery`, `Service`, `Product`/`VisualArtwork`), Google Analytics 4 (`G-K0EF9GFWT9`), and WebP-optimized imagery.
-2. **Current Payment & Inquiry Mechanisms:**
-   - `index.html` uses FormSubmit AJAX (`https://formsubmit.co/ajax/info@tallslimcollins.com`) with a `mailto:` fallback for Dispatch list signups.
-   - `custom-wall-art.html` currently features *"Put Out to Pasture"* (`TSC-ORIG-001`, 23" × 38" × 1.5", `$225`) with a Facebook Marketplace link and `mailto:info@tallslimcollins.com` links intercepted by a copy-to-clipboard + Gmail compose toast script.
-3. **Uncommitted Local Work Protected:**
-   - Three untracked asset files (`assets/future-concepts/tsc-country-toile-concept.png`, `assets/future-concepts/tsc-country-toile-fullres.jpg`, `assets/storefronts/navets-flapper-bomber.jpg`) were preserved untouched on disk.
-   - Root `index.html` and `custom-wall-art.html` remain 100% untouched on disk pending owner line-by-line review; the staging preview server (`studio-manager/src/server.mjs`) injects `tsc-wall-art-widget.js` dynamically at runtime.
+### Current Infrastructure Findings
+1. **GitHub Pages (`tallslimcollins.com`):**
+   - `tallslimcollins.com` A records point to GitHub Pages (`185.199.108.153` – `185.199.111.153`), served from `main` via `CNAME` and `.nojekyll`.
+   - `.github/workflows` does not exist; pushing to `feature/studio-manager-phase-1` does **not** trigger any automated production deployment.
+   - GitHub Pages serves static HTML/CSS/JS/WebP only and cannot execute server-side code, hold Stripe secrets, verify webhooks, or run a transactional database.
+2. **Hostinger DNS & Sibling Domain Redirect (`ns1.dns-parking.com` / `ns2.dns-parking.com`):**
+   - `tallslimcollins.com` uses Hostinger nameservers, and `tallslimcollins.shop` (`2.57.91.91` / `2a02:4780:84::32`) uses Hostinger redirect/shared web infrastructure.
+   - While Hostinger shared hosting supports PHP/MySQL on paid plans, standard shared plans do not provide native edge SQLite/D1 bindings or isolated zero-maintenance serverless workers without either a VPS or PHP rewrite.
 
----
+### Hosting Comparison Matrix (Before Provisioning Any New Infrastructure)
 
-## 2. Backend, Database, Auth & Hosting Architecture Decision
-
-Because GitHub Pages serves static files only, the "cash register" requires an HTTPS API endpoint with durable ACID transactional storage to enforce atomic single-unit SKU locking and verify raw Stripe webhooks.
-
-| Layer | Phase 1 Implementation (`studio-manager/`) | Production / Public Staging Target ($0/mo) |
-| :--- | :--- | :--- |
-| **Frontend Storefront** | Existing static `tallslimcollins.com` (`custom-wall-art.html`) + progressive enhancement widget (`studio-manager/public/tsc-wall-art-widget.js`) | Remains on **GitHub Pages (`$0/mo`)** — zero framework rewrite, zero SEO regression |
-| **API & Webhook Service** | Zero-dependency Node.js 22 (`node:http`, `node:crypto`, `node:fs`) in `studio-manager/src/server.mjs` | **Option A (Recommended, `$0/mo`):** Cloudflare Workers + D1 (SQLite) + R2 on `api.tallslimcollins.com`<br>**Option B (`$0/mo`):** Self-hosted Node 22 + `node:sqlite` behind Cloudflare Tunnel |
-| **Transactional Storage** | Built-in `node:sqlite` (`WAL` mode, `BEGIN IMMEDIATE` write lock, partial unique index `idx_active_reservation_per_sku`) | SQLite / Cloudflare D1 (identical SQL schema in `studio-manager/src/db.mjs`) |
-| **Owner Authentication** | Timing-safe password verification + HMAC-SHA256 signed `HttpOnly; SameSite=Strict` session cookie & `Bearer` token | Same + optional Cloudflare Access OTP gate on `/admin` (`$0/mo` for up to 50 users) |
-| **Checkout & Payments** | Stripe-hosted Checkout Sessions (`mode=payment`, `payment_method_types=['card']`, 30-min `expires_at`, server-side pricing & `Idempotency-Key`) | Stripe Test Mode now; Live Mode gated on owner tax & policy sign-off |
-
-### Monthly Operating Cost
-- **Fixed Monthly Infrastructure Cost:** **`$0.00 / month`** (GitHub Pages free + Cloudflare Workers/D1/R2 free tier or local Node 22 host).
-- **Transaction Cost:** **`2.9% + $0.30`** per successful Stripe card charge (charged by Stripe only when revenue is collected; `$0` for manually recorded Cash/Venmo/PayPal/Marketplace entries in Studio Manager).
-- **New Recurring Subscriptions:** **None (`$0.00`).**
+| Criterion | Existing GitHub Pages Only | Existing Hostinger Shared/DNS | Cloudflare Workers + D1 + R2 (Recommended) |
+| :--- | :--- | :--- | :--- |
+| **Static Storefront (`tallslimcollins.com`)** | Keep as-is (`$0/mo`) | Keep DNS pointing to GitHub Pages | Keep frontend on GitHub Pages (`$0/mo`); Worker serves API only |
+| **Server-Side Stripe Secrets & Raw Webhooks** | Not supported (static only) | Requires PHP or paid Node VPS | Native Web-Standard Worker (`crypto.subtle` HMAC verification) |
+| **Atomic Single-Unit Inventory Locking** | Not supported | Requires external MySQL setup | Native SQLite via Cloudflare D1 `env.DB.batch([...])` + SQLite triggers |
+| **Photo Uploads & Backup Snapshots** | Requires Git commits | Shared disk / FTP | Native Cloudflare R2 (`env.MEDIA_BUCKET`, 10 GB free/mo, zero egress fee) |
+| **Monthly Operating Cost** | `$0.00 / mo` | `$0.00` (if existing plan) or VPS fee | **`$0.00 / mo`** (Free tier: 100k Worker req/day, 5 GB D1, 10 GB R2) |
+| **Maintenance & Security Isolation** | N/A | Shared server patching | Serverless edge isolation; secrets stored via `wrangler secret put` |
 
 ---
 
-## 3. Environment Secrets & Local / Staging Startup
+## 2. How Node.js SQLite Was Adapted to Cloudflare Workers + D1 + R2 Without Rebuilding
 
-Never commit secrets to GitHub. Configure environment variables server-side only:
+Why raw `node:sqlite` (`DatabaseSync` + `fs` + `node:http`) is not directly portable to Cloudflare Workers, and the exact adaptations implemented in Phase 1:
 
-```powershell
-$env:TSC_ADMIN_PASSWORD = "<strong-owner-password>"
-$env:STRIPE_SECRET_KEY = "sk_test_..."          # Live keys (sk_live_...) are hard-blocked in Phase 1
-$env:STRIPE_WEBHOOK_SECRET = "whsec_..."        # Stripe CLI or dashboard test webhook secret
-$env:TSC_MEMPHIS_TAX_RATE_BPS = "975"           # 9.75% Memphis / Shelby County TN default test rate (confirm with TN Dept of Revenue)
-$env:PORT = "8787"
-
-node studio-manager/src/server.mjs
-```
-
-- **Staged Storefront Preview:** `http://localhost:8787/custom-wall-art.html`
-- **Private Studio Manager Admin:** `http://localhost:8787/admin`
-- **Run Automated Acceptance Tests:** `node --test studio-manager/test/acceptance.test.mjs`
-
----
-
-## 4. Backup, Restore & Rollback Procedure
-
-1. **Automated / On-Demand SQLite Backup:**
-   - Click **Create SQLite Backup** in `/admin` or call `POST /api/admin/backup`.
-   - Executes `VACUUM INTO 'studio-manager/data/backups/studio-manager-backup-<timestamp>.sqlite'`, producing a transactionally consistent single-file snapshot even while the database is online in WAL mode.
-2. **CSV Exports:**
-   - `/api/admin/export/inventory`
-   - `/api/admin/export/orders`
-   - `/api/admin/export/tax`
-3. **Database Restore Procedure:**
-   - Stop the Studio Manager process.
-   - Copy the verified backup file over `studio-manager/data/studio-manager.sqlite` (removing `-wal` and `-shm` sidecars if present).
-   - Start `node studio-manager/src/server.mjs` and verify via `/api/admin/dashboard`.
-4. **Storefront Rollback Procedure:**
-   - Because `custom-wall-art.html` on `main` is unmodified and progressive enhancement is loaded via a single `<script src="/studio-manager/tsc-wall-art-widget.js" defer></script>` tag, removing that single `<script>` tag or reverting the branch commit restores the static page instantaneously with zero downtime.
+1. **Web-Standard Worker Entrypoint (`studio-manager/src/worker.mjs`):**
+   - Uses 100% Web-Standard APIs (`Request`, `Response`, `URL`, `TextEncoder`, `crypto.subtle` HMAC-SHA256) and Cloudflare bindings (`env.DB` for D1, `env.MEDIA_BUCKET` for R2) with zero Node-only modules inside `worker.mjs`.
+2. **Preserving Atomic Inventory Reservations on D1 (`migrations/0001_init.sql` + `env.DB.batch([...])`):**
+   - Cloudflare D1 uses async prepared statements (`env.DB.prepare(sql).bind(...).first()/all()/run()`) and executes `await env.DB.batch([stmt1, stmt2, ...])` as a single atomic SQLite transaction on the primary D1 instance.
+   - To guarantee that a multi-statement reservation batch aborts and rolls back atomically if **any** selected SKU (including an overlapping 2-for-$100 pair) is already reserved, sold, or unpublished, we added the SQLite engine trigger `trg_reservations_require_available_artwork` alongside the partial unique index `idx_active_reservation_per_sku`:
+     ```sql
+     CREATE TRIGGER IF NOT EXISTS trg_reservations_require_available_artwork
+     BEFORE INSERT ON reservations
+     FOR EACH ROW
+     WHEN (
+       SELECT COUNT(*) FROM artworks
+       WHERE sku = NEW.sku
+         AND stock_state = 'available'
+         AND quantity = 1
+         AND (NEW.status = 'converted_to_sale' OR (published = 1 AND photo_verified = 1))
+     ) = 0
+     BEGIN
+       SELECT RAISE(ABORT, 'SKU_UNAVAILABLE');
+     END;
+     ```
+   - When two buyers simultaneously request the same SKU or overlapping pairs (`[TSC-SQ-001, TSC-SQ-002]` and `[TSC-SQ-002, TSC-SQ-003]`), the second `env.DB.batch([...])` hits `RAISE(ABORT, 'SKU_UNAVAILABLE')` or `idx_active_reservation_per_sku`, rolling back the entire batch and leaving `TSC-SQ-003` available.
+   - External manual sales (`venmo_business`, `paypal`, `cash`, `marketplace`) insert a `converted_to_sale` reservation inside their D1 `batch()`, sharing the exact same atomic trigger lock.
+3. **Portable D1 + R2 Backup & Restoration (`studio-manager/src/d1-r2-adapter.mjs`):**
+   - Because Cloudflare Workers cannot write local `.sqlite` files via `VACUUM INTO` on a local disk, `createD1AndR2BackupSnapshot(d1, r2)` exports all 9 D1 relational tables (`artworks`, `orders`, `order_items`, `reservations`, `payment_events`, `notifications`, `commissions`, `studio_expenses`, `audit_log`) AND copies all uploaded R2 photos (`uploads/*` and `private_uploads/*`) into an immutable R2 snapshot bundle (`backups/snap_<timestamp>/snapshot.json` + `backups/snap_<timestamp>/media/...`).
+   - `restoreD1AndR2BackupSnapshot(d1, r2, snapshotId)` atomically restores all D1 tables in foreign-key dependency order via `d1.batch([...])` and restores all R2 photo objects.
+4. **Unified Local + Edge Execution (`studio-manager/src/server.mjs`):**
+   - `server.mjs` wraps local `node:sqlite` and a local R2 directory in `createD1DatabaseAdapter(db)` and `createR2BucketAdapter(dir)` and routes all API/Worker requests directly through `worker.fetch(webRequest, workerEnv)`.
 
 ---
 
-## 5. Acceptance Test Evidence Summary (`node --test studio-manager/test/acceptance.test.mjs`)
+## 3. Storefront Integration on `feature/studio-manager-phase-1`
 
-- [x] **Test 1 — Seed Safety & Mobile Owner Workflow:** All 7 CSV items seed as `draft` (`published = 0`). Unverified items without photos/titles cannot be published (`400`). Owner can upload a verified photo, add an 8th piece (`TSC-SQ-007`), publish/unpublish, and update prices/prior prices without Git commits.
-- [x] **Test 2 — Server-Side Pricing Matrix:** Single square (`$75.00`), Pair of eligible squares (`$100.00`), Three squares (`$175.00`), Two pairs (`$200.00`), *Put Out to Pasture* (`$225.00`), Mixed basket (`$325.00` before tax), and non-stacking of individually discounted pieces (`prior_price_cents`) verified.
-- [x] **Test 3 — Concurrency & Anti-Tampering:** Simultaneous checkout requests for `TSC-ORIG-001` result in `[201, 409]`. Simultaneous overlapping pair requests (`[TSC-SQ-001, TSC-SQ-002]` vs `[TSC-SQ-002, TSC-SQ-003]`) result in `[201, 409]` with `TSC-SQ-003` cleanly remaining `available`. Duplicate SKUs and client price overrides return `400`.
-- [x] **Test 4 — Webhook Lifecycle, External Sales, Refunds & Pickup:** Signed `checkout.session.completed` transitions stock `reserved` → `sold`, updates Schema.org availability to `SoldOut`, and dispatches 1 customer receipt + 1 owner alert. Duplicate webhook (`evt_test_paid_001`) is ignored (`duplicate_ignored`). Out-of-order `checkout.session.expired` after payment is ignored (`ignored_already_paid`). External manual sales are blocked while a SKU is reserved (`409`) and lock stock when recorded on available SKUs (`201`). Refunds keep stock `sold` until owner confirms `confirm_return_condition: true`. Permanent deletion of sold artwork is blocked (`409`).
-- [x] **Test 5 — Security, Malicious Uploads, Commissions & Backup/Restore:** Unauthenticated `/api/admin/*` requests return `401`. Public order lookup without a 48-char token returns `403`. Script/XSS payload disguised as `.png` is rejected by magic-byte inspection (`400`). Commission inquiries validate fields, return `info@tallslimcollins.com` fallback on error, and block commission checkout (`409`) until the owner sets an accepted quote. `VACUUM INTO` backup and restore verified.
+- Minimal 2-line progressive enhancement added before `</body>` in `custom-wall-art.html`:
+  ```html
+  <!-- TallSlimCollins Studio Manager — Direct Sales & Commissions Progressive Enhancement (Phase 1) -->
+  <script src="studio-manager/public/tsc-wall-art-widget.js" data-api-base="" defer></script>
+  ```
+- When hosted on GitHub Pages with the Worker on an isolated subdomain, set `data-api-base="https://tsc-studio-manager.<account>.workers.dev"` (or `https://api-staging.tallslimcollins.com`).
+- Preserves all existing typography, colors, navigation, Schema.org JSON-LD, and commission examples while rendering **Division 01: Studio Works Available for Sale** and **Division 02: Commissions**.
+
+---
+
+## 4. Acceptance Test Suite Evidence (`node --test studio-manager/test/acceptance.test.mjs`)
+
+All 6 automated acceptance test suites pass against the Cloudflare Workers + D1 + R2 runtime (`6 passed, 0 failed`):
+
+- [x] **Test 1 — Seed Safety & Mobile Owner Workflow (D1 + R2):** All 7 CSV seed items remain unpublished `draft`s initially; unverified publish blocked (`400`); owner uploads photo to R2 (`POST /api/admin/upload-photo`), serves from `/studio-uploads/`, creates 8th piece (`TSC-SQ-007`), and toggles publish/price without Git commits.
+- [x] **Test 2 — Server-Side Pricing Matrix:** Single `$75`, pair `$100`, three `$175`, two pairs `$200`, *Put Out to Pasture* `$225`, mixed basket `$325` before tax, and non-stacking individual reduction (`$65 + $75 = $140`) verified.
+- [x] **Test 3 — D1 Atomic Batch Concurrency & Anti-Tampering:** Simultaneous checkouts for `TSC-ORIG-001` → `[201, 409]`; simultaneous overlapping pairs (`[TSC-SQ-001, TSC-SQ-002]` vs `[TSC-SQ-002, TSC-SQ-003]`) → `[201, 409]` with `TSC-SQ-003` rolled back cleanly; duplicate SKUs and client price overrides rejected (`400`).
+- [x] **Test 4 — Hosted Stripe Test Transaction, Payment Verification, Receipts, Failed/Interrupted/Delayed/Expired Flows:**
+  - Hosted test checkout page (`/test-stripe-checkout/:sessionId`) renders line items, order ID, and tax/total (`$246.94`).
+  - Forged/mismatched amount webhook (`amount_total: 1000` vs `24694`) is flagged (`flagged_mismatch`) and does **not** mark the artwork sold.
+  - Completed Stripe test transaction verifies `payment_status === 'paid'`, amount, and identifiers before marking `TSC-ORIG-001` `sold`.
+  - Generates **exactly one** `customer_receipt` (with Order ID, line items, tax, and private Memphis pickup coordination instructions) and **exactly one** `owner_alert` (`info@tallslimcollins.com`).
+  - Declined card payment (`payment_intent.payment_failed`) records `payment_failed`; interrupted checkout (`?checkout=cancelled`) displays clear buyer status; expired session (`checkout.session.expired`) releases reservation back to `available`.
+  - Delayed/missing webhook (`simulate_delayed_webhook: true`) is reconciled via Stripe Session API (`POST /api/admin/reconcile`), confirming payment, marking stock `sold`, and dispatching the customer receipt.
+- [x] **Test 5 — Security, Commissions, and D1 + R2 Database & Photo Backup/Restore:** Unauthorized admin calls return `401`; public artwork photo + private commission inquiry photo uploaded to R2; `POST /api/admin/backup` snapshots all 9 D1 tables + 2 R2 photos; simulated deletion of R2 photo (`404`) and D1 SKU (`TSC-SQ-006`) is 100% restored via `POST /api/admin/restore` (`200 OK`).
+- [x] **Test 6 — Storefront Integration, iPhone Viewport Readiness, SEO Preservation & Secret Protection:** `custom-wall-art.html` preserves canonical URL, JSON-LD, and archive navigation; widget enforces `min-height: 44px` touch targets and `font-size: 16px` mobile inputs; `.env` and `PRINTIFY_KEY.txt` return `403 Forbidden`.

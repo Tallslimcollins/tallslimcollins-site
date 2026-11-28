@@ -393,7 +393,9 @@
     document.getElementById('btn-backup').addEventListener('click', async () => {
       const res = await fetch('/api/admin/backup', { method: 'POST' });
       const out = await res.json();
-      document.getElementById('quick-action-msg').textContent = res.ok ? `Backup created: ${out.backup_file}` : out.error;
+      document.getElementById('quick-action-msg').textContent = res.ok
+        ? `D1+R2 Snapshot created: ${out.snapshot_id} (${out.media_count} photos backed up)`
+        : out.error;
     });
 
     loadDashboard();

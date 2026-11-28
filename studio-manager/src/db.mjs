@@ -1,7 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const MIGRATION_SQL_PATH = path.resolve(__dirname, '..', 'migrations', '0001_init.sql');
 
 export function openDatabase(dbPath) {
   const dir = path.dirname(dbPath);
@@ -17,133 +21,8 @@ export function openDatabase(dbPath) {
 }
 
 export function initSchema(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS artworks (
-      sku TEXT PRIMARY KEY,
-      title TEXT NOT NULL DEFAULT '',
-      descriptive_label TEXT NOT NULL DEFAULT '',
-      description TEXT NOT NULL DEFAULT '',
-      width_in REAL NOT NULL,
-      height_in REAL NOT NULL,
-      depth_in REAL NOT NULL,
-      material TEXT NOT NULL DEFAULT 'Stretched Fabric over 1.5-inch Wood Stretcher Frame',
-      condition TEXT NOT NULL DEFAULT 'NewCondition',
-      image_refs_json TEXT NOT NULL DEFAULT '[]',
-      price_cents INTEGER NOT NULL CHECK (price_cents > 0),
-      prior_price_cents INTEGER NULL CHECK (prior_price_cents IS NULL OR prior_price_cents > price_cents),
-      pair_group TEXT NULL,
-      quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity IN (0, 1)),
-      published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0, 1)),
-      stock_state TEXT NOT NULL DEFAULT 'available' CHECK (stock_state IN ('available', 'reserved', 'sold', 'archived')),
-      photo_verified INTEGER NOT NULL DEFAULT 0 CHECK (photo_verified IN (0, 1)),
-      notes TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS orders (
-      order_id TEXT PRIMARY KEY,
-      public_token TEXT NOT NULL UNIQUE,
-      channel TEXT NOT NULL CHECK (channel IN ('stripe_checkout', 'venmo_business', 'paypal', 'cash', 'marketplace', 'commission_payment')),
-      environment TEXT NOT NULL DEFAULT 'test' CHECK (environment IN ('test', 'live')),
-      currency TEXT NOT NULL DEFAULT 'usd' CHECK (currency = 'usd'),
-      order_state TEXT NOT NULL CHECK (order_state IN ('pending_payment', 'paid', 'expired', 'cancelled', 'refunded', 'needs_review')),
-      payment_state TEXT NOT NULL CHECK (payment_state IN ('unpaid', 'paid', 'refunded', 'partially_refunded', 'failed', 'disputed')),
-      fulfillment_state TEXT NOT NULL DEFAULT 'pickup_pending' CHECK (fulfillment_state IN ('pickup_pending', 'pickup_scheduled', 'collected', 'cancelled', 'returned')),
-      subtotal_cents INTEGER NOT NULL,
-      discount_cents INTEGER NOT NULL DEFAULT 0,
-      tax_cents INTEGER NOT NULL DEFAULT 0,
-      total_cents INTEGER NOT NULL,
-      processor_fee_cents INTEGER NOT NULL DEFAULT 0,
-      payment_provider TEXT NOT NULL,
-      payment_reference TEXT NULL,
-      stripe_session_id TEXT NULL UNIQUE,
-      idempotency_key TEXT NOT NULL UNIQUE,
-      customer_name TEXT NOT NULL DEFAULT '',
-      customer_email TEXT NOT NULL DEFAULT '',
-      customer_phone TEXT NOT NULL DEFAULT '',
-      marketing_opt_in INTEGER NOT NULL DEFAULT 0 CHECK (marketing_opt_in IN (0, 1)),
-      pickup_notes_private TEXT NOT NULL DEFAULT '',
-      customer_receipt_sent INTEGER NOT NULL DEFAULT 0,
-      owner_alert_sent INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS order_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id TEXT NOT NULL REFERENCES orders(order_id) ON DELETE RESTRICT,
-      sku TEXT NOT NULL REFERENCES artworks(sku) ON DELETE RESTRICT,
-      title_snapshot TEXT NOT NULL,
-      unit_price_cents INTEGER NOT NULL,
-      discount_share_cents INTEGER NOT NULL DEFAULT 0,
-      effective_price_cents INTEGER NOT NULL,
-      tax_share_cents INTEGER NOT NULL DEFAULT 0,
-      pair_group_snapshot TEXT NULL,
-      UNIQUE(order_id, sku)
-    );
-
-    CREATE TABLE IF NOT EXISTS reservations (
-      reservation_id TEXT PRIMARY KEY,
-      order_id TEXT NOT NULL REFERENCES orders(order_id) ON DELETE RESTRICT,
-      sku TEXT NOT NULL REFERENCES artworks(sku) ON DELETE RESTRICT,
-      stripe_session_id TEXT NULL,
-      expires_at TEXT NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('active', 'converted_to_sale', 'released', 'held_for_review')),
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_active_reservation_per_sku
-      ON reservations(sku) WHERE status IN ('active', 'held_for_review');
-
-    CREATE TABLE IF NOT EXISTS payment_events (
-      provider_event_id TEXT PRIMARY KEY,
-      order_id TEXT NULL,
-      event_type TEXT NOT NULL,
-      environment TEXT NOT NULL DEFAULT 'test',
-      processing_state TEXT NOT NULL CHECK (processing_state IN ('processed', 'ignored_duplicate', 'flagged_mismatch', 'failed')),
-      summary TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS commissions (
-      commission_id TEXT PRIMARY KEY,
-      customer_name TEXT NOT NULL,
-      customer_email TEXT NOT NULL,
-      customer_phone TEXT NOT NULL DEFAULT '',
-      project_description TEXT NOT NULL,
-      approx_dimensions TEXT NOT NULL,
-      private_asset_refs_json TEXT NOT NULL DEFAULT '[]',
-      status TEXT NOT NULL DEFAULT 'inquired' CHECK (status IN ('inquired', 'quoted', 'accepted', 'deposit_paid', 'in_progress', 'balance_paid', 'completed', 'Archived')),
-      quote_cents INTEGER NULL,
-      deposit_required_cents INTEGER NULL,
-      deposit_paid_cents INTEGER NOT NULL DEFAULT 0,
-      balance_paid_cents INTEGER NOT NULL DEFAULT 0,
-      payment_reference TEXT NULL,
-      owner_notes TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS studio_expenses (
-      expense_id TEXT PRIMARY KEY,
-      category TEXT NOT NULL,
-      description TEXT NOT NULL,
-      amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
-      incurred_date TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS audit_log (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      action TEXT NOT NULL,
-      actor TEXT NOT NULL,
-      timestamp TEXT NOT NULL,
-      affected_ids TEXT NOT NULL,
-      reason TEXT NOT NULL DEFAULT ''
-    );
-  `);
+  const sql = fs.readFileSync(MIGRATION_SQL_PATH, 'utf8');
+  db.exec(sql);
 }
 
 export function logAudit(db, { action, actor = 'system', affectedIds = [], reason = '' }) {
@@ -279,16 +158,6 @@ export function seedFromCsv(db, csvFilePath) {
   return { inserted, skipped };
 }
 
-/**
- * Pure server-side pricing engine.
- * Rule from brief:
- * - Backend owns pricing and bundle eligibility.
- * - Each complete pair of eligible $75 square pieces (pair_group === 'SQUARE-2-FOR-100'
- *   and not individually discounted via prior_price_cents) costs $100 ($50 each effective).
- * - An unmatched eligible piece costs $75.
- * - No stacking with individually discounted artwork unless specifically approved.
- * - Reject duplicate SKU, unavailable item, unknown ID, or empty selection.
- */
 export function calculateBasketPricing(artworks, { taxRateBps = 0 } = {}) {
   if (!Array.isArray(artworks) || artworks.length === 0) {
     throw Object.assign(new Error('At least one artwork SKU must be selected.'), { statusCode: 400, code: 'EMPTY_BASKET' });
@@ -305,10 +174,8 @@ export function calculateBasketPricing(artworks, { taxRateBps = 0 } = {}) {
     seenSkus.add(art.sku);
   }
 
-  // Identify items eligible for SQUARE-2-FOR-100 pair discount:
-  // Must have pair_group === 'SQUARE-2-FOR-100', price_cents === 7500, and NO individual reduction (prior_price_cents == null)
   const pairEligibleSkus = artworks
-    .filter(a => a.pair_group === 'SQUARE-2-FOR-100' && a.price_cents === 7500 && !a.prior_price_cents)
+    .filter(a => a.pair_group === 'SQUARE-2-FOR-100' && Number(a.price_cents) === 7500 && !a.prior_price_cents)
     .map(a => a.sku);
 
   const pairCount = Math.floor(pairEligibleSkus.length / 2);
@@ -324,7 +191,6 @@ export function calculateBasketPricing(artworks, { taxRateBps = 0 } = {}) {
 
     let itemDiscountCents = 0;
     if (discountedPairSkuSet.has(art.sku)) {
-      // Pair of $75 items ($150) becomes $100 -> $25 (2500 cents) discount per paired piece
       itemDiscountCents = 2500;
     }
     discountCents += itemDiscountCents;
@@ -344,7 +210,6 @@ export function calculateBasketPricing(artworks, { taxRateBps = 0 } = {}) {
   const netBeforeTaxCents = subtotalCents - discountCents;
   const taxCents = Math.round((netBeforeTaxCents * Number(taxRateBps || 0)) / 10000);
 
-  // Distribute tax share across line items so item tax shares sum to taxCents
   let remainingTax = taxCents;
   lineItems.forEach((item, idx) => {
     if (idx === lineItems.length - 1) {

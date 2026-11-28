@@ -72,7 +72,8 @@ export function createStripeAdapter({ secretKey = process.env.STRIPE_SECRET_KEY 
     localSessionsById,
     localSessionsByIdempotency,
 
-    async createCheckoutSession({ orderId, publicToken, idempotencyKey, pricing, expiresAtUnix, customerEmail }) {
+    async createCheckoutSession({ orderId, publicToken, idempotencyKey, pricing, expiresAtUnix, customerEmail, originUrl }) {
+      const effectiveBaseUrl = originUrl || baseUrl;
       if (!secretKey.startsWith('sk_test_')) {
         if (localSessionsByIdempotency.has(idempotencyKey)) {
           return localSessionsByIdempotency.get(idempotencyKey);
@@ -98,7 +99,7 @@ export function createStripeAdapter({ secretKey = process.env.STRIPE_SECRET_KEY 
             skus: pricing.line_items.map(i => i.sku).join(',')
           },
           expires_at: expiresAtUnix,
-          url: `${baseUrl}/custom-wall-art.html?test_checkout_session=${encodeURIComponent(sessionId)}&order_token=${encodeURIComponent(publicToken)}`
+          url: `${effectiveBaseUrl}/test-stripe-checkout/${encodeURIComponent(sessionId)}?order_token=${encodeURIComponent(publicToken)}`
         };
         localSessionsByIdempotency.set(idempotencyKey, session);
         localSessionsById.set(sessionId, session);

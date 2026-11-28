@@ -1,0 +1,25 @@
+# Cloudflare Workers + D1 + R2 Configuration (Isolated Staging by Default)
+# No credentials or secrets are stored in this file.
+# Set secrets via:
+#   wrangler secret put TSC_ADMIN_PASSWORD --env staging
+#   wrangler secret put STRIPE_SECRET_KEY --env staging
+#   wrangler secret put STRIPE_WEBHOOK_SECRET --env staging
+
+name = "tsc-studio-manager"
+main = "src/worker.mjs"
+compatibility_date = "2026-11-01"
+
+[vars]
+TSC_ENVIRONMENT = "test"
+TSC_MEMPHIS_TAX_RATE_BPS = "975"
+TSC_OWNER_ALERT_EMAIL = "info@tallslimcollins.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tsc-studio-manager-staging"
+database_id = "00000000-0000-0000-0000-000000000000" # Replace after `wrangler d1 create tsc-studio-manager-staging`
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "tsc-studio-media-staging"

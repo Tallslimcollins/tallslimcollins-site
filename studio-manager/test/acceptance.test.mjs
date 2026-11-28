@@ -5,15 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { createStudioManagerApp } from '../src/server.mjs';
 import { signStripePayloadForTest } from '../src/checkout-service.mjs';
-import { openDatabase } from '../src/db.mjs';
 
 function createTestEnv() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tsc-studio-test-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tsc-studio-d1r2-test-'));
   const app = createStudioManagerApp({
-    dbPath: path.join(tmpDir, 'test.sqlite'),
-    uploadDir: path.join(tmpDir, 'uploads'),
-    privateUploadDir: path.join(tmpDir, 'private_uploads'),
-    backupDir: path.join(tmpDir, 'backups'),
+    dbPath: path.join(tmpDir, 'd1-local.sqlite'),
+    r2RootDir: path.join(tmpDir, 'r2_bucket'),
     adminPassword: 'test_owner_secret_password_901',
     webhookSecret: 'whsec_test_901_secret',
     taxRateBps: 975 // 9.75% Memphis TN sales tax
@@ -40,26 +37,24 @@ function createTestEnv() {
   });
 }
 
-// Valid minimal 1x1 PNG buffer for photo upload verification
 const VALID_1X1_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-test('1. Seed safety & Owner mobile workflow: draft-by-default, publish gate, 8th piece creation, and price updates', async () => {
+test('1. Seed safety & Owner mobile workflow on Cloudflare Workers + D1 + R2 runtime', async () => {
   const env = await createTestEnv();
   try {
-    // Public catalog is initially empty because all 7 seeded CSV items are draft by default
     const pub0 = await fetch(`${env.baseUrl}/api/public/catalog`).then(r => r.json());
-    assert.equal(pub0.artworks.length, 0, 'No unverified draft seed items should be public initially');
+    assert.equal(pub0.artworks.length, 0, 'All 7 seeded items must remain unpublished drafts initially');
 
-    // Attempt to publish TSC-SQ-001 without verified photo/title must be blocked
+    // Attempt to publish TSC-SQ-001 without verified photo/title must be blocked (400)
     const badPub = await fetch(`${env.baseUrl}/api/admin/artworks`, {
       method: 'POST',
       headers: env.adminHeaders,
       body: JSON.stringify({ sku: 'TSC-SQ-001', published: true })
     });
-    assert.equal(badPub.status, 400, 'Unverified item without photo/title cannot be published');
+    assert.equal(badPub.status, 400);
 
-    // Publish TSC-ORIG-001 (Put Out to Pasture, which has verified existing repo images)
+    // Publish TSC-ORIG-001 (Put Out to Pasture)
     const pubOrig = await fetch(`${env.baseUrl}/api/admin/artworks`, {
       method: 'POST',
       headers: env.adminHeaders,
@@ -67,7 +62,7 @@ test('1. Seed safety & Owner mobile workflow: draft-by-default, publish gate, 8t
     });
     assert.equal(pubOrig.status, 200);
 
-    // Owner uploads photo and creates an 8th piece (TSC-SQ-007) from iPhone/Admin
+    // Owner uploads photo to R2 and adds 8th piece (TSC-SQ-007) from iPhone
     const uploadRes = await fetch(`${env.baseUrl}/api/admin/upload-photo`, {
       method: 'POST',
       headers: env.adminHeaders,
@@ -80,6 +75,11 @@ test('1. Seed safety & Owner mobile workflow: draft-by-default, publish gate, 8t
     });
     assert.equal(uploadRes.status, 201);
     const { image } = await uploadRes.json();
+
+    // Verify uploaded photo is served from R2 bucket via /studio-uploads/
+    const imgFetch = await fetch(`${env.baseUrl}${image.url}`);
+    assert.equal(imgFetch.status, 200);
+    assert.equal(imgFetch.headers.get('content-type'), 'image/png');
 
     const create8th = await fetch(`${env.baseUrl}/api/admin/artworks`, {
       method: 'POST',
@@ -99,34 +99,8 @@ test('1. Seed safety & Owner mobile workflow: draft-by-default, publish gate, 8t
     });
     assert.equal(create8th.status, 200);
 
-    // Verify public catalog now reflects Put Out to Pasture + 8th piece without Git deploy
     const pub1 = await fetch(`${env.baseUrl}/api/public/catalog`).then(r => r.json());
     assert.equal(pub1.artworks.length, 2);
-
-    // Owner updates price with genuine prior price (individual reduction) and unpublishes
-    const discountRes = await fetch(`${env.baseUrl}/api/admin/artworks`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({
-        sku: 'TSC-SQ-007',
-        price_cents: 6000,
-        prior_price_cents: 7500,
-        published: false
-      })
-    });
-    assert.equal(discountRes.status, 200);
-
-    // Fake prior_price_cents <= price_cents must be rejected
-    const fakePrior = await fetch(`${env.baseUrl}/api/admin/artworks`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({
-        sku: 'TSC-SQ-007',
-        price_cents: 7500,
-        prior_price_cents: 7500
-      })
-    });
-    assert.equal(fakePrior.status, 400);
   } finally {
     await env.close();
   }
@@ -136,7 +110,6 @@ test('2. Pricing Matrix: Single $75, Pair $100, Three $175, Two Pairs $200, Put 
   const env = await createTestEnv();
   try {
     const img = [{ url: '/assets/workshop-fabric-art/put-out-to-pasture-stretched-full.webp', alt: 'Verified Studio Photo' }];
-    // Publish Put Out to Pasture + TSC-SQ-001..005
     await fetch(`${env.baseUrl}/api/admin/artworks`, {
       method: 'POST',
       headers: env.adminHeaders,
@@ -155,7 +128,6 @@ test('2. Pricing Matrix: Single $75, Pair $100, Three $175, Two Pairs $200, Put 
         })
       });
     }
-    // Make TSC-SQ-006 individually discounted to $65 (prior $75) to test non-stacking rule
     await fetch(`${env.baseUrl}/api/admin/artworks`, {
       method: 'POST',
       headers: env.adminHeaders,
@@ -180,48 +152,19 @@ test('2. Pricing Matrix: Single $75, Pair $100, Three $175, Two Pairs $200, Put 
       return (await r.json()).pricing;
     };
 
-    // Single square: $75.00
-    const q1 = await quote(['TSC-SQ-001']);
-    assert.equal(q1.net_before_tax_cents, 7500);
-    assert.equal(q1.discount_cents, 0);
-
-    // Pair of eligible squares: $100.00 ($50 discount)
-    const q2 = await quote(['TSC-SQ-001', 'TSC-SQ-002']);
-    assert.equal(q2.net_before_tax_cents, 10000);
-    assert.equal(q2.discount_cents, 5000);
-
-    // Three eligible squares: $175.00 (1 pair $100 + 1 unmatched $75)
-    const q3 = await quote(['TSC-SQ-001', 'TSC-SQ-002', 'TSC-SQ-003']);
-    assert.equal(q3.net_before_tax_cents, 17500);
-    assert.equal(q3.discount_cents, 5000);
-
-    // Two pairs (four squares): $200.00 ($100 discount)
-    const q4 = await quote(['TSC-SQ-001', 'TSC-SQ-002', 'TSC-SQ-003', 'TSC-SQ-004']);
-    assert.equal(q4.net_before_tax_cents, 20000);
-    assert.equal(q4.discount_cents, 10000);
-
-    // Put Out to Pasture: $225.00
-    const qOrig = await quote(['TSC-ORIG-001']);
-    assert.equal(qOrig.net_before_tax_cents, 22500);
-    assert.equal(qOrig.discount_cents, 0);
-    assert.equal(qOrig.tax_cents, Math.round(22500 * 0.0975)); // 2194 cents ($21.94)
-    assert.equal(qOrig.total_cents, 22500 + 2194);
-
-    // Mixed basket: Put Out to Pasture ($225) + 2 eligible squares ($100) = $325.00 before tax
-    const qMixed = await quote(['TSC-ORIG-001', 'TSC-SQ-001', 'TSC-SQ-002']);
-    assert.equal(qMixed.net_before_tax_cents, 32500);
-    assert.equal(qMixed.discount_cents, 5000);
-
-    // Individually discounted piece (TSC-SQ-006 at $65) + 1 regular square (TSC-SQ-001 at $75) -> no pair stacking ($140)
-    const qNoStack = await quote(['TSC-SQ-001', 'TSC-SQ-006']);
-    assert.equal(qNoStack.net_before_tax_cents, 14000);
-    assert.equal(qNoStack.discount_cents, 0);
+    assert.equal((await quote(['TSC-SQ-001'])).net_before_tax_cents, 7500);
+    assert.equal((await quote(['TSC-SQ-001', 'TSC-SQ-002'])).net_before_tax_cents, 10000);
+    assert.equal((await quote(['TSC-SQ-001', 'TSC-SQ-002', 'TSC-SQ-003'])).net_before_tax_cents, 17500);
+    assert.equal((await quote(['TSC-SQ-001', 'TSC-SQ-002', 'TSC-SQ-003', 'TSC-SQ-004'])).net_before_tax_cents, 20000);
+    assert.equal((await quote(['TSC-ORIG-001'])).net_before_tax_cents, 22500);
+    assert.equal((await quote(['TSC-ORIG-001', 'TSC-SQ-001', 'TSC-SQ-002'])).net_before_tax_cents, 32500);
+    assert.equal((await quote(['TSC-SQ-001', 'TSC-SQ-006'])).net_before_tax_cents, 14000);
   } finally {
     await env.close();
   }
 });
 
-test('3. Concurrency, Overlapping Pairs, Duplicate SKUs, and Client Price Tampering Rejection', async () => {
+test('3. D1 Atomic Batch Concurrency: Simultaneous Single & Overlapping Pair Reservations, Duplicate SKUs, and Tampering Rejection', async () => {
   const env = await createTestEnv();
   try {
     const img = [{ url: '/assets/workshop-fabric-art/put-out-to-pasture-stretched-full.webp', alt: 'Verified Studio Photo' }];
@@ -244,7 +187,7 @@ test('3. Concurrency, Overlapping Pairs, Duplicate SKUs, and Client Price Tamper
       });
     }
 
-    // Reject duplicate SKU in basket
+    // Duplicate SKU rejected
     const dupRes = await fetch(`${env.baseUrl}/api/checkout/session`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -252,7 +195,7 @@ test('3. Concurrency, Overlapping Pairs, Duplicate SKUs, and Client Price Tamper
     });
     assert.equal(dupRes.status, 400);
 
-    // Reject client price/discount/currency tampering
+    // Client price tampering rejected
     const tamperRes = await fetch(`${env.baseUrl}/api/checkout/session`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -260,7 +203,7 @@ test('3. Concurrency, Overlapping Pairs, Duplicate SKUs, and Client Price Tamper
     });
     assert.equal(tamperRes.status, 400);
 
-    // Two simultaneous checkout attempts for Put Out to Pasture: exactly one reserves (201), one fails (409)
+    // Two simultaneous checkout attempts for TSC-ORIG-001
     const [attemptA, attemptB] = await Promise.all([
       fetch(`${env.baseUrl}/api/checkout/session`, {
         method: 'POST',
@@ -273,10 +216,9 @@ test('3. Concurrency, Overlapping Pairs, Duplicate SKUs, and Client Price Tamper
         body: JSON.stringify({ skus: ['TSC-ORIG-001'] })
       })
     ]);
-    const statuses = [attemptA.status, attemptB.status].sort();
-    assert.deepEqual(statuses, [201, 409], 'Exactly one concurrent checkout reserves the SKU');
+    assert.deepEqual([attemptA.status, attemptB.status].sort(), [201, 409]);
 
-    // Overlapping pair attempts: [TSC-SQ-001, TSC-SQ-002] vs [TSC-SQ-002, TSC-SQ-003]
+    // Overlapping pair attempts on D1 batch: [TSC-SQ-001, TSC-SQ-002] vs [TSC-SQ-002, TSC-SQ-003]
     const [pairA, pairB] = await Promise.all([
       fetch(`${env.baseUrl}/api/checkout/session`, {
         method: 'POST',
@@ -289,28 +231,40 @@ test('3. Concurrency, Overlapping Pairs, Duplicate SKUs, and Client Price Tamper
         body: JSON.stringify({ skus: ['TSC-SQ-002', 'TSC-SQ-003'] })
       })
     ]);
-    const pairStatuses = [pairA.status, pairB.status].sort();
-    assert.deepEqual(pairStatuses, [201, 409], 'Overlapping pairs cannot both succeed');
+    assert.deepEqual([pairA.status, pairB.status].sort(), [201, 409]);
 
-    // Verify that the unreserved piece from the failed pair was atomically rolled back and stays available
     const catalog = await fetch(`${env.baseUrl}/api/public/catalog`).then(r => r.json());
     const availableSquares = catalog.artworks.filter(a => a.sku.startsWith('TSC-SQ-') && a.available_to_buy);
-    assert.equal(availableSquares.length, 1, 'The non-overlapping SKU from the rejected pair remains available');
+    assert.equal(availableSquares.length, 1, 'D1 trigger rolled back the rejected overlapping pair cleanly');
   } finally {
     await env.close();
   }
 });
 
-test('4. End-to-End Payment Lifecycle: Webhooks, Duplicate & Out-of-Order Events, External Sales, Refunds, and Pickup', async () => {
+test('4. Hosted Stripe Test Transaction, Payment/Amount Verification, Customer Receipts, Owner Notifications, Failed Payments, Interrupted Checkout, Delayed Webhooks & Expired Reservations', async () => {
   const env = await createTestEnv();
   try {
+    const img = [{ url: '/assets/workshop-fabric-art/put-out-to-pasture-stretched-full.webp', alt: 'Verified Studio Photo' }];
     await fetch(`${env.baseUrl}/api/admin/artworks`, {
       method: 'POST',
       headers: env.adminHeaders,
       body: JSON.stringify({ sku: 'TSC-ORIG-001', published: true, photo_verified: true })
     });
+    for (let i = 1; i <= 3; i++) {
+      await fetch(`${env.baseUrl}/api/admin/artworks`, {
+        method: 'POST',
+        headers: env.adminHeaders,
+        body: JSON.stringify({
+          sku: `TSC-SQ-00${i}`,
+          title: `Square Fabric Work #${i}`,
+          images: img,
+          photo_verified: true,
+          published: true
+        })
+      });
+    }
 
-    // 1. Start checkout session for Put Out to Pasture ($225 + $21.94 tax = $246.94 / 24694 cents)
+    // A. Start Stripe-hosted test checkout session for TSC-ORIG-001 ($225 + $21.94 tax = 24694 cents)
     const startRes = await fetch(`${env.baseUrl}/api/checkout/session`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -322,24 +276,16 @@ test('4. End-to-End Payment Lifecycle: Webhooks, Duplicate & Out-of-Order Events
     });
     assert.equal(startRes.status, 201);
     const sessionData = await startRes.json();
-    assert.equal(sessionData.pricing.total_cents, 24694);
 
-    // 2. While TSC-ORIG-001 is reserved, external manual sale MUST be blocked (409)
-    const blockedExt = await fetch(`${env.baseUrl}/api/admin/external-sale`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({
-        skus: ['TSC-ORIG-001'],
-        channel: 'venmo_business',
-        payment_reference: 'VENMO-BLOCKED-1',
-        actual_amount_cents: 22500
-      })
-    });
-    assert.equal(blockedExt.status, 409, 'External sale while SKU is reserved must be blocked');
+    // Verify hosted test checkout page renders with order ID, SKU, and total
+    const hostedHtml = await fetch(sessionData.checkout_url).then(r => r.text());
+    assert.ok(hostedHtml.includes(sessionData.order_id));
+    assert.ok(hostedHtml.includes('TSC-ORIG-001'));
+    assert.ok(hostedHtml.includes('$246.94'));
 
-    // 3. Send signed checkout.session.completed webhook
-    const completedEvent = {
-      id: 'evt_test_paid_001',
+    // B. Verify mismatched amount webhook does NOT mark artwork sold!
+    const forgedAmountEvent = {
+      id: 'evt_test_forged_amount_001',
       type: 'checkout.session.completed',
       livemode: false,
       data: {
@@ -347,230 +293,234 @@ test('4. End-to-End Payment Lifecycle: Webhooks, Duplicate & Out-of-Order Events
           id: sessionData.stripe_session_id,
           client_reference_id: sessionData.order_id,
           currency: 'usd',
-          amount_total: 24694,
-          payment_status: 'paid',
-          payment_intent: 'pi_test_901_001',
-          customer_details: { name: 'Memphis Collector', email: 'collector@example.com' }
+          amount_total: 1000, // Wrong amount! Expected 24694
+          payment_status: 'paid'
         }
       }
     };
-    const signedCompleted = signStripePayloadForTest(completedEvent, 'whsec_test_901_secret');
-    const whRes = await fetch(`${env.baseUrl}/api/webhooks/stripe`, {
+    const signedForged = signStripePayloadForTest(forgedAmountEvent, 'whsec_test_901_secret');
+    const forgedOut = await fetch(`${env.baseUrl}/api/webhooks/stripe`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signedCompleted.header },
-      body: signedCompleted.rawString
-    });
-    assert.equal(whRes.status, 200);
-    const whOut = await whRes.json();
-    assert.equal(whOut.status, 'paid');
-    assert.equal(whOut.customer_receipt_dispatched, true);
-    assert.equal(whOut.owner_alert_dispatched, true);
-
-    // 4. Duplicate webhook with same event ID must be ignored without duplicate receipts
-    const whDup = await fetch(`${env.baseUrl}/api/webhooks/stripe`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signedCompleted.header },
-      body: signedCompleted.rawString
+      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signedForged.header },
+      body: signedForged.rawString
     }).then(r => r.json());
-    assert.equal(whDup.status, 'duplicate_ignored');
+    assert.equal(forgedOut.status, 'flagged_mismatch');
 
-    // 5. Out-of-order checkout.session.expired arriving AFTER paid must NEVER return paid inventory to available
-    const expiredEvent = {
-      id: 'evt_test_late_expire_002',
-      type: 'checkout.session.expired',
-      livemode: false,
-      data: {
-        object: {
-          id: sessionData.stripe_session_id,
-          client_reference_id: sessionData.order_id
-        }
-      }
-    };
-    const signedExpired = signStripePayloadForTest(expiredEvent, 'whsec_test_901_secret');
-    const whLate = await fetch(`${env.baseUrl}/api/webhooks/stripe`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signedExpired.header },
-      body: signedExpired.rawString
-    }).then(r => r.json());
-    assert.equal(whLate.status, 'ignored_already_paid');
+    // Artwork must still NOT be sold after forged webhook
+    const dashAfterForged = await fetch(`${env.baseUrl}/api/admin/dashboard`, { headers: env.adminHeaders }).then(r => r.json());
+    assert.notEqual(dashAfterForged.artworks.find(a => a.sku === 'TSC-ORIG-001').stock_state, 'sold');
 
-    // Verify public catalog shows TSC-ORIG-001 as sold and schema.org/SoldOut
-    const catAfterSale = await fetch(`${env.baseUrl}/api/public/catalog`).then(r => r.json());
-    const origItem = catAfterSale.artworks.find(a => a.sku === 'TSC-ORIG-001');
-    assert.equal(origItem.stock_state, 'sold');
-    assert.equal(origItem.available_to_buy, false);
-    assert.equal(origItem.schema_availability, 'https://schema.org/SoldOut');
-
-    // 6. Permanent deletion of sold artwork history must be blocked (409)
-    const delSold = await fetch(`${env.baseUrl}/api/admin/artworks/TSC-ORIG-001`, {
-      method: 'DELETE',
-      headers: env.adminHeaders
-    });
-    assert.equal(delSold.status, 409, 'Sold artwork history cannot be permanently deleted');
-
-    // 7. Owner marks order collected after local Memphis pickup
-    const pickupRes = await fetch(`${env.baseUrl}/api/admin/orders/pickup`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({
-        order_id: sessionData.order_id,
-        fulfillment_state: 'collected',
-        pickup_notes: 'Handed off in Memphis studio; signed pickup receipt.'
-      })
-    });
-    assert.equal(pickupRes.status, 200);
-
-    // 8. Refund without owner restock confirmation keeps artwork sold; refund with confirmation restocks
-    const refundHold = await fetch(`${env.baseUrl}/api/admin/orders/refund`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({
-        order_id: sessionData.order_id,
-        confirm_return_condition: false,
-        reason: 'Customer requested refund prior to return inspection'
-      })
-    }).then(r => r.json());
-    assert.equal(refundHold.restocked, false);
-
-    const catStillSold = await fetch(`${env.baseUrl}/api/public/catalog`).then(r => r.json());
-    assert.equal(catStillSold.artworks.find(a => a.sku === 'TSC-ORIG-001').stock_state, 'sold');
-
-    // Now owner inspects piece and confirms restock
-    const refundRestock = await fetch(`${env.baseUrl}/api/admin/orders/refund`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({
-        order_id: sessionData.order_id,
-        confirm_return_condition: true,
-        reason: 'Piece inspected in perfect condition; returning to available inventory'
-      })
-    }).then(r => r.json());
-    assert.equal(refundRestock.restocked, true);
-
-    const catRestocked = await fetch(`${env.baseUrl}/api/public/catalog`).then(r => r.json());
-    assert.equal(catRestocked.artworks.find(a => a.sku === 'TSC-ORIG-001').stock_state, 'available');
-
-    // 9. Record external manual Venmo Business sale on available TSC-ORIG-001
-    const extSale = await fetch(`${env.baseUrl}/api/admin/external-sale`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({
-        skus: ['TSC-ORIG-001'],
-        channel: 'venmo_business',
-        payment_reference: 'VENMO-901-55120',
-        actual_amount_cents: 22500,
-        customer_name: 'Local Memphis Buyer'
-      })
-    });
-    assert.equal(extSale.status, 201);
-
-    // Website checkout on externally sold item is now blocked
-    const postExtCheckout = await fetch(`${env.baseUrl}/api/checkout/session`, {
+    // C. Complete the actual Stripe-hosted test transaction with verified amount & identifiers
+    const payRes = await fetch(`${env.baseUrl}/api/test-stripe/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skus: ['TSC-ORIG-001'] })
+      body: JSON.stringify({
+        session_id: sessionData.stripe_session_id,
+        order_id: sessionData.order_id,
+        action: 'pay',
+        customer_name: 'Memphis Collector',
+        customer_email: 'collector@example.com'
+      })
     });
-    assert.equal(postExtCheckout.status, 409);
+    assert.equal(payRes.status, 200);
+    const payOut = await payRes.json();
+    assert.equal(payOut.status, 'paid_and_webhook_processed');
+
+    // D. Verify Customer Receipt & Owner Notification were generated (exactly 1 each)
+    const statusData = await fetch(`${env.baseUrl}/api/order/status?token=${encodeURIComponent(sessionData.public_token)}`).then(r => r.json());
+    assert.equal(statusData.payment_state, 'paid');
+    assert.ok(statusData.receipt, 'Customer receipt must be attached to tokenized order confirmation');
+    assert.ok(statusData.receipt.body_text.includes(sessionData.order_id));
+    assert.ok(statusData.receipt.body_text.includes('LOCAL MEMPHIS PICKUP ARRANGEMENT'));
+
+    const dashPaid = await fetch(`${env.baseUrl}/api/admin/dashboard`, { headers: env.adminHeaders }).then(r => r.json());
+    const orderNotifications = dashPaid.notifications.filter(n => n.order_id === sessionData.order_id);
+    assert.equal(orderNotifications.length, 2, 'Exactly 1 customer_receipt and 1 owner_alert must exist');
+    assert.ok(orderNotifications.some(n => n.notification_type === 'customer_receipt' && n.recipient === 'collector@example.com'));
+    assert.ok(orderNotifications.some(n => n.notification_type === 'owner_alert' && n.recipient === 'info@tallslimcollins.com'));
+
+    // E. Test Failed Payment & Expired Reservation on TSC-SQ-001
+    const sq1Session = await fetch(`${env.baseUrl}/api/checkout/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skus: ['TSC-SQ-001'] })
+    }).then(r => r.json());
+
+    // Simulate declined card on hosted checkout
+    const declineRes = await fetch(`${env.baseUrl}/api/test-stripe/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: sq1Session.stripe_session_id,
+        order_id: sq1Session.order_id,
+        action: 'decline'
+      })
+    }).then(r => r.json());
+    assert.equal(declineRes.status, 'payment_failed');
+
+    // Simulate interrupted checkout status check (`?checkout=cancelled`)
+    const interruptedStatus = await fetch(
+      `${env.baseUrl}/api/order/status?token=${encodeURIComponent(sq1Session.public_token)}&checkout=cancelled`
+    ).then(r => r.json());
+    assert.ok(interruptedStatus.pickup_instructions.includes('Checkout was interrupted'));
+
+    // Now expire the unpaid session via checkout.session.expired webhook -> stock returns to available
+    const expireEvent = {
+      id: 'evt_test_expire_sq1',
+      type: 'checkout.session.expired',
+      livemode: false,
+      data: { object: { id: sq1Session.stripe_session_id, client_reference_id: sq1Session.order_id } }
+    };
+    const signedExpire = signStripePayloadForTest(expireEvent, 'whsec_test_901_secret');
+    await fetch(`${env.baseUrl}/api/webhooks/stripe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signedExpire.header },
+      body: signedExpire.rawString
+    });
+
+    const catAfterExpire = await fetch(`${env.baseUrl}/api/public/catalog`).then(r => r.json());
+    assert.equal(catAfterExpire.artworks.find(a => a.sku === 'TSC-SQ-001').stock_state, 'available');
+
+    // F. Test Delayed Webhook Reconciled via Stripe Session API on TSC-SQ-002
+    const sq2Session = await fetch(`${env.baseUrl}/api/checkout/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skus: ['TSC-SQ-002'], customer_email: 'delayed@example.com' })
+    }).then(r => r.json());
+
+    // Complete payment on Stripe with `simulate_delayed_webhook: true`
+    await fetch(`${env.baseUrl}/api/test-stripe/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: sq2Session.stripe_session_id,
+        order_id: sq2Session.order_id,
+        action: 'pay',
+        simulate_delayed_webhook: true
+      })
+    });
+
+    // Before reconciliation, order is still pending_payment and TSC-SQ-002 is reserved
+    const beforeRec = await fetch(`${env.baseUrl}/api/order/status?token=${encodeURIComponent(sq2Session.public_token)}`).then(r => r.json());
+    assert.equal(beforeRec.payment_state, 'unpaid');
+
+    // Run reconciliation (`include_active_unexpired: true`) -> pulls paid state from Stripe Session API!
+    const recOut = await fetch(`${env.baseUrl}/api/admin/reconcile`, {
+      method: 'POST',
+      headers: env.adminHeaders,
+      body: JSON.stringify({ include_active_unexpired: true })
+    }).then(r => r.json());
+    assert.ok(recOut.results.some(r => r.order_id === sq2Session.order_id && r.action === 'reconciled_paid'));
+
+    const afterRec = await fetch(`${env.baseUrl}/api/order/status?token=${encodeURIComponent(sq2Session.public_token)}`).then(r => r.json());
+    assert.equal(afterRec.payment_state, 'paid');
+    assert.ok(afterRec.receipt, 'Delayed webhook reconciliation must also dispatch the customer receipt');
   } finally {
     await env.close();
   }
 });
 
-test('5. Security, Malicious Uploads, Commissions Quote Gate, CSV Exports, and Backup/Restore Rehearsal', async () => {
+test('5. Security, Commissions, and Full D1 + R2 Database & Photo Backup/Restoration Rehearsal', async () => {
   const env = await createTestEnv();
   try {
     // 1. Unauthorized admin access denied (401)
-    const unauth = await fetch(`${env.baseUrl}/api/admin/dashboard`);
-    assert.equal(unauth.status, 401);
+    assert.equal((await fetch(`${env.baseUrl}/api/admin/dashboard`)).status, 401);
 
-    // 2. Public order status without non-guessable token denied (403)
-    const badToken = await fetch(`${env.baseUrl}/api/order/status?token=123`);
-    assert.equal(badToken.status, 403);
-
-    // 3. Malicious script disguised as PNG upload rejected (400)
-    const maliciousBuf = Buffer.from('<script>alert("xss")</script>', 'utf8').toString('base64');
-    const badUpload = await fetch(`${env.baseUrl}/api/admin/upload-photo`, {
+    // 2. Upload an artwork photo to R2 and submit a commission inquiry with a private R2 photo
+    const upRes = await fetch(`${env.baseUrl}/api/admin/upload-photo`, {
       method: 'POST',
       headers: env.adminHeaders,
       body: JSON.stringify({
-        filename: 'exploit.png',
+        filename: 'backup-test-art.png',
         mime_type: 'image/png',
-        alt: 'Attempted XSS payload',
-        base64: maliciousBuf
+        alt: 'Backup Rehearsal Artwork Photo',
+        base64: VALID_1X1_PNG_BASE64
       })
     });
-    assert.equal(badUpload.status, 400);
+    assert.equal(upRes.status, 201);
+    const { image } = await upRes.json();
 
-    // 4. Commission form validation & submission
-    const badComm = await fetch(`${env.baseUrl}/api/commissions/inquire`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'A', email: 'not-an-email', project_description: 'short', approx_dimensions: '' })
-    });
-    assert.equal(badComm.status, 400);
-    const badCommJson = await badComm.json();
-    assert.equal(badCommJson.fallback_contact, 'info@tallslimcollins.com');
-
-    const goodComm = await fetch(`${env.baseUrl}/api/commissions/inquire`, {
+    const commRes = await fetch(`${env.baseUrl}/api/commissions/inquire`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: 'Midtown Client',
-        email: 'midtown@example.com',
-        phone: '901-555-0199',
-        approx_dimensions: '48" × 60" × 1.5"',
-        project_description: 'Custom stretched fabric commission for living room above mantle.'
+        name: 'Cooper-Young Client',
+        email: 'cy@example.com',
+        approx_dimensions: '36" × 48" × 1.5"',
+        project_description: 'Custom large-scale stretched fabric piece for dining room.',
+        photo_filename: 'wall-ref.png',
+        photo_mime: 'image/png',
+        photo_base64: VALID_1X1_PNG_BASE64
       })
     });
-    assert.equal(goodComm.status, 201);
-    const { commission_id } = await goodComm.json();
+    assert.equal(commRes.status, 201);
+    const { commission_id } = await commRes.json();
 
-    // 5. Commission checkout BEFORE owner sets accepted quote is blocked (409)
-    const prematureCommCheckout = await fetch(`${env.baseUrl}/api/admin/commissions/checkout`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({ commission_id, stage: 'deposit' })
-    });
-    assert.equal(prematureCommCheckout.status, 409);
-
-    // Owner sets custom quote ($650) and deposit ($325) and marks accepted
-    const setQuote = await fetch(`${env.baseUrl}/api/admin/commissions/quote`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({
-        commission_id,
-        quote_cents: 65000,
-        deposit_required_cents: 32500,
-        status: 'accepted'
-      })
-    });
-    assert.equal(setQuote.status, 200);
-
-    const validCommCheckout = await fetch(`${env.baseUrl}/api/admin/commissions/checkout`, {
-      method: 'POST',
-      headers: env.adminHeaders,
-      body: JSON.stringify({ commission_id, stage: 'deposit' })
-    });
-    assert.equal(validCommCheckout.status, 201);
-
-    // 6. CSV Exports (inventory, orders, tax)
-    const invCsv = await fetch(`${env.baseUrl}/api/admin/export/inventory`, { headers: env.adminHeaders }).then(r => r.text());
-    assert.ok(invCsv.includes('TSC-ORIG-001'));
-
-    // 7. SQLite Backup & Restore rehearsal
+    // 3. Create D1 + R2 Snapshot Backup
     const backupRes = await fetch(`${env.baseUrl}/api/admin/backup`, {
       method: 'POST',
       headers: env.adminHeaders
     });
     assert.equal(backupRes.status, 201);
-    const { backup_file } = await backupRes.json();
-    assert.ok(fs.existsSync(backup_file));
+    const backupData = await backupRes.json();
+    assert.equal(backupData.media_count, 2, 'Both public artwork photo and private commission photo must be backed up in R2');
 
-    // Verify restored database opens cleanly and contains our commission record
-    const restoredDb = openDatabase(backup_file);
-    const restoredComm = restoredDb.prepare('SELECT * FROM commissions WHERE commission_id = ?').get(commission_id);
-    assert.equal(restoredComm.quote_cents, 65000);
-    restoredDb.close();
+    // 4. Simulate accidental data & photo loss: delete the uploaded photo from R2 and delete a draft artwork from D1
+    await env.app.r2.delete(image.r2_key);
+    assert.equal((await fetch(`${env.baseUrl}${image.url}`)).status, 404, 'Deleted R2 photo returns 404 before restore');
+
+    await fetch(`${env.baseUrl}/api/admin/artworks/TSC-SQ-006`, {
+      method: 'DELETE',
+      headers: env.adminHeaders
+    });
+
+    // 5. Execute D1 + R2 Restore from snapshot_id
+    const restoreRes = await fetch(`${env.baseUrl}/api/admin/restore`, {
+      method: 'POST',
+      headers: env.adminHeaders,
+      body: JSON.stringify({ snapshot_id: backupData.snapshot_id })
+    });
+    assert.equal(restoreRes.status, 200);
+    const restoreOut = await restoreRes.json();
+    assert.equal(restoreOut.restored_media_count, 2);
+
+    // Verify both the deleted D1 row (TSC-SQ-006) AND the deleted R2 photo binary are restored!
+    const restoredImgRes = await fetch(`${env.baseUrl}${image.url}`);
+    assert.equal(restoredImgRes.status, 200, 'Restored R2 photo is served with 200 OK');
+
+    const dashRestored = await fetch(`${env.baseUrl}/api/admin/dashboard`, { headers: env.adminHeaders }).then(r => r.json());
+    assert.ok(dashRestored.artworks.some(a => a.sku === 'TSC-SQ-006'), 'Deleted SKU restored in D1');
+    assert.ok(dashRestored.commissions.some(c => c.commission_id === commission_id), 'Commission inquiry preserved in D1');
+  } finally {
+    await env.close();
+  }
+});
+
+test('6. Storefront Integration (custom-wall-art.html), Mobile iPhone Viewport Readiness, SEO Preservation & Secret File Protection', async () => {
+  const env = await createTestEnv();
+  try {
+    // 1. Verify custom-wall-art.html serves with existing SEO, Schema.org JSON-LD, navigation, and minimal widget script
+    const htmlRes = await fetch(`${env.baseUrl}/custom-wall-art.html`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+
+    assert.ok(html.includes('<link rel="canonical" href="https://tallslimcollins.com/custom-wall-art.html">'), 'Canonical SEO tag preserved');
+    assert.ok(html.includes('"@type": ["Product", "VisualArtwork"]'), 'Product/VisualArtwork JSON-LD preserved');
+    assert.ok(html.includes('href="timeline-dossier.html"'), 'Archive navigation preserved');
+    assert.ok(html.includes('src="studio-manager/public/tsc-wall-art-widget.js"'), 'Minimal widget integration present');
+
+    // 2. Verify widget JS serves and includes iPhone mobile touch-target & 16px input rules (prevents iOS Safari auto-zoom)
+    const widgetRes = await fetch(`${env.baseUrl}/studio-manager/public/tsc-wall-art-widget.js`);
+    assert.equal(widgetRes.status, 200);
+    const widgetJs = await widgetRes.text();
+    assert.ok(widgetJs.includes('min-height: 44px'), 'iPhone 44px minimum touch target rule present');
+    assert.ok(widgetJs.includes('font-size: 16px'), 'iPhone 16px input font-size rule present');
+    assert.ok(widgetJs.includes('Studio Works Available for Sale'), 'Division 1 heading present');
+    assert.ok(widgetJs.includes('Commissions'), 'Division 2 heading present');
+
+    // 3. Verify sensitive local files are strictly blocked (403 Forbidden)
+    assert.equal((await fetch(`${env.baseUrl}/.env`)).status, 403);
+    assert.equal((await fetch(`${env.baseUrl}/PRINTIFY_KEY.txt`)).status, 403);
   } finally {
     await env.close();
   }

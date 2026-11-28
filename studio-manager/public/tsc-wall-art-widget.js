@@ -2,6 +2,8 @@
  * TallSlimCollins Studio — Non-Destructive Direct Sales & Commissions Widget
  * Progressive enhancement for custom-wall-art.html:
  * - Preserves existing typography, colors, navigation, and portfolio sections.
+ * - Supports configurable API origin via `data-api-base` or `window.TSC_STUDIO_API_BASE`
+ *   (allowing static GitHub Pages frontend to call the Cloudflare Workers + D1 + R2 backend).
  * - Enforces the two approved public divisions:
  *   1. Studio Works Available for Sale (live inventory, 2-for-$100 pair selector, Stripe Checkout, local Memphis pickup only)
  *   2. Commissions (tested commission inquiry form with accessible validation and visible info@tallslimcollins.com fallback)
@@ -9,9 +11,31 @@
  * - Updates Product JSON-LD availability dynamically so sold works are never labeled InStock.
  */
 (function () {
+  const scriptEl = document.currentScript || document.querySelector('script[src*="tsc-wall-art-widget.js"]');
+  const API_BASE = String(
+    window.TSC_STUDIO_API_BASE || (scriptEl && scriptEl.getAttribute('data-api-base')) || ''
+  ).replace(/\/+$/, '');
+
+  const apiUrl = path => `${API_BASE}${path}`;
   const fmtUsd = cents => '$' + (Number(cents || 0) / 100).toFixed(2);
   const selectedSkus = new Set();
   let catalogData = null;
+
+  function injectMobileStyles() {
+    if (document.getElementById('tsc-studio-widget-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'tsc-studio-widget-styles';
+    style.textContent = `
+      #tsc-live-studio-manager-mount .btn { min-height: 44px; }
+      #tsc-live-studio-manager-mount input,
+      #tsc-live-studio-manager-mount textarea { font-size: 16px; min-height: 44px; }
+      @media (max-width: 768px) {
+        .tsc-basket-bar { flex-direction: column; align-items: stretch !important; }
+        .tsc-basket-bar .btn { width: 100%; }
+      }
+    `;
+    document.head.appendChild(style);
+  }
 
   function updateJsonLdAvailability(artworks) {
     const scripts = document.querySelectorAll('script[type="application/ld+json"]');
@@ -37,26 +61,34 @@
   async function renderOrderReturnBanner() {
     const params = new URLSearchParams(window.location.search);
     const token = params.get('order_token');
+    const checkoutState = params.get('checkout') || '';
     if (!token) return;
 
     const target = document.getElementById('put-out-to-pasture') || document.querySelector('.page-hero');
     if (!target) return;
 
     const banner = document.createElement('div');
+    banner.id = 'tsc-order-status-banner';
     banner.style.cssText = 'background:#243B35;color:#F4F1EA;border:2px solid #C5A059;border-radius:8px;padding:18px 22px;margin:20px auto;max-width:1132px;';
     banner.innerHTML = '<strong>Checking your order status...</strong>';
     target.parentNode.insertBefore(banner, target);
 
     try {
-      const res = await fetch(`/api/order/status?token=${encodeURIComponent(token)}`);
+      const res = await fetch(apiUrl(`/api/order/status?token=${encodeURIComponent(token)}&checkout=${encodeURIComponent(checkoutState)}`));
       const data = await res.json();
       if (!res.ok) {
         banner.innerHTML = `<strong>Order Status:</strong> Could not load order details. Please contact <a href="mailto:info@tallslimcollins.com" style="color:#DFC08C;text-decoration:underline;">info@tallslimcollins.com</a>.`;
         return;
       }
+      const isCancelled = checkoutState === 'cancelled' && data.payment_state !== 'paid';
+      const heading = data.payment_state === 'paid'
+        ? 'Thank You — Your Studio Artwork is Reserved for Local Memphis Pickup'
+        : isCancelled
+          ? 'Checkout Interrupted — Payment Was Not Completed'
+          : 'Order Pending Confirmation';
       banner.innerHTML = `
-        <div style="font-family:var(--font-mono);font-size:0.78rem;color:#DFC08C;text-transform:uppercase;">Order Reference: ${data.order_id} · Status: ${data.payment_state.toUpperCase()}</div>
-        <h3 style="font-family:var(--font-display);font-size:1.6rem;margin:6px 0;">${data.payment_state === 'paid' ? 'Thank You — Your Studio Artwork is Reserved for Local Memphis Pickup' : 'Order Pending Confirmation'}</h3>
+        <div style="font-family:var(--font-mono);font-size:0.78rem;color:#DFC08C;text-transform:uppercase;">Order Reference: ${data.order_id} · Payment Status: ${data.payment_state.toUpperCase()}</div>
+        <h3 style="font-family:var(--font-display);font-size:1.6rem;margin:6px 0;">${heading}</h3>
         <p style="font-size:0.95rem;margin-bottom:8px;">${data.pickup_instructions}</p>
         <div style="font-size:0.86rem;color:#DFC08C;">Total: ${fmtUsd(data.total_cents)} (includes ${fmtUsd(data.tax_cents)} TN sales tax) · Contact: <a href="mailto:info@tallslimcollins.com" style="color:#FFF;text-decoration:underline;">info@tallslimcollins.com</a></div>
       `;
@@ -69,7 +101,6 @@
     const existingSection = document.getElementById('put-out-to-pasture');
     if (!existingSection) return null;
 
-    // Create the live Studio Works Available for Sale + Commissions container
     let mount = document.getElementById('tsc-live-studio-manager-mount');
     if (!mount) {
       mount = document.createElement('div');
@@ -93,7 +124,7 @@
     }
 
     try {
-      const res = await fetch('/api/checkout/quote', {
+      const res = await fetch(apiUrl('/api/checkout/quote'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ skus })
@@ -150,7 +181,7 @@
     }
 
     try {
-      const res = await fetch('/api/checkout/session', {
+      const res = await fetch(apiUrl('/api/checkout/session'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -174,13 +205,14 @@
   };
 
   async function init() {
+    injectMobileStyles();
     await renderOrderReturnBanner();
     const mount = buildStorefrontSection();
     if (!mount) return;
 
     let catalogHtml = '';
     try {
-      const res = await fetch('/api/public/catalog');
+      const res = await fetch(apiUrl('/api/public/catalog'));
       if (!res.ok) throw new Error('Catalog HTTP ' + res.status);
       catalogData = await res.json();
       updateJsonLdAvailability(catalogData.artworks || []);
@@ -190,14 +222,15 @@
           url: 'assets/workshop-fabric-art/put-out-to-pasture-stretched-full.webp',
           alt: art.title
         };
+        const imgSrc = img.url.startsWith('/studio-uploads/') ? apiUrl(img.url) : img.url.replace(/^\/+/, '');
         const statusBadge = art.available_to_buy
           ? '<span style="background:#E3F5EC;color:#176A3F;padding:3px 10px;border-radius:4px;font-family:var(--font-mono);font-size:0.72rem;font-weight:700;">AVAILABLE · 1 OF 1</span>'
           : `<span style="background:#FDE8E8;color:#9B1C1C;padding:3px 10px;border-radius:4px;font-family:var(--font-mono);font-size:0.72rem;font-weight:700;">${art.stock_state.toUpperCase()}</span>`;
 
         return `
-          <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+          <div class="card" data-tsc-card-sku="${art.sku}" style="display:flex;flex-direction:column;justify-content:space-between;">
             <div>
-              <img src="${img.url}" alt="${img.alt}" loading="lazy">
+              <img src="${imgSrc}" alt="${img.alt}" loading="lazy">
               <div class="card-body">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                   <span style="font-family:var(--font-mono);font-size:0.72rem;color:var(--text-muted);">${art.sku} · ${art.dimensions_display}</span>
@@ -225,7 +258,7 @@
 
       catalogHtml = `
         <div class="grid-3" style="margin-bottom:24px;">${cards}</div>
-        <div style="background:#FFFFFF;border:2px solid #C5A059;border-radius:8px;padding:18px 22px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+        <div class="tsc-basket-bar" style="background:#FFFFFF;border:2px solid #C5A059;border-radius:8px;padding:18px 22px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
           <div id="tsc-basket-summary" style="font-size:0.94rem;">
             Select one or more available studio works above to see your total (including the <strong>Any 2 Eligible 16"×16" Works for $100</strong> studio pair price and Memphis sales tax).
           </div>
@@ -238,7 +271,6 @@
         </div>
       `;
     } catch (_) {
-      // Fail-safe rule: If inventory service is down, disable checkout rather than use stale stock!
       catalogHtml = `
         <div style="background:#FFF4D6;border:1.5px solid #C5A059;border-radius:8px;padding:18px 22px;">
           <strong>Live Inventory Service Temporarily Offline:</strong> Direct online checkout is paused so you never purchase stale or unavailable stock. To check availability or arrange local Memphis pickup directly with Stevan, email <a href="mailto:info@tallslimcollins.com" style="text-decoration:underline;font-weight:700;">info@tallslimcollins.com</a>.
@@ -314,7 +346,7 @@
         fb.textContent = 'Sending inquiry...';
         const fd = new FormData(commForm);
         try {
-          const res = await fetch('/api/commissions/inquire', {
+          const res = await fetch(apiUrl('/api/commissions/inquire'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
