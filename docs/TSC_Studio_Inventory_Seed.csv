@@ -1,0 +1,8 @@
+index,sku,title,width_in,height_in,depth_in,price_usd,quantity,pair_group,publish_state,notes
+0,TSC-ORIG-001,Put Out to Pasture,23,38,1.5,225,1,,draft,Verify stock and existing photos before publishing
+1,TSC-SQ-001,,16,16,1.5,75,1,SQUARE-2-FOR-100,draft,Confirm individual title/photo match; do not publish until verified
+2,TSC-SQ-002,,16,16,1.5,75,1,SQUARE-2-FOR-100,draft,Confirm individual title/photo match; do not publish until verified
+3,TSC-SQ-003,,16,16,1.5,75,1,SQUARE-2-FOR-100,draft,Confirm individual title/photo match; do not publish until verified
+4,TSC-SQ-004,,16,16,1.5,75,1,SQUARE-2-FOR-100,draft,Confirm individual title/photo match; do not publish until verified
+5,TSC-SQ-005,,16,16,1.5,75,1,SQUARE-2-FOR-100,draft,Confirm individual title/photo match; do not publish until verified
+6,TSC-SQ-006,,16,16,1.5,75,1,SQUARE-2-FOR-100,draft,Confirm individual title/photo match; do not publish until verified
