@@ -10,3 +10,6 @@ assets/masters/
 PRINTIFY_KEY.txt
 
 _archive_rejected_oct28/
+
+# Studio Manager runtime database, uploads, and local backups (never commit customer records)
+studio-manager/data/

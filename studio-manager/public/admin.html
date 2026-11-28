@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>TSC Studio Manager · Private Admin (Test Mode)</title>
+  <style>
+    :root {
+      --paper-bg: #F4F1EA;
+      --ink-dark: #121212;
+      --text-muted: #4A443B;
+      --sage: #517A71;
+      --sage-deep: #243B35;
+      --gold: #C5A059;
+      --crimson: #C0392B;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--paper-bg); color: var(--ink-dark); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.5; padding-bottom: 48px; }
+    header { background: var(--sage-deep); color: #FFF; border-bottom: 3px solid var(--gold); padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; position: sticky; top: 0; z-index: 50; }
+    header h1 { font-size: 1.15rem; letter-spacing: 0.06em; text-transform: uppercase; }
+    .badge-test { background: var(--crimson); color: #FFF; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; text-transform: uppercase; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 16px; }
+    .card { background: #FFF; border: 1.5px solid #D8C8A8; border-radius: 8px; padding: 16px; margin-bottom: 18px; box-shadow: 0 4px 14px rgba(0,0,0,0.05); }
+    .card h2 { font-size: 1.15rem; margin-bottom: 12px; border-bottom: 1px solid #EAE2D3; padding-bottom: 6px; }
+    .metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .metric-box { background: #FFF; border: 1.5px solid #D8C8A8; border-left: 5px solid var(--sage); border-radius: 6px; padding: 12px; }
+    .metric-box .label { font-size: 0.74rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; }
+    .metric-box .val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+    label { display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px; color: var(--ink-dark); }
+    input, select, textarea { width: 100%; padding: 10px; border: 1px solid #C5B89E; border-radius: 4px; font-size: 0.92rem; margin-bottom: 10px; background: #FAF8F5; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; padding: 10px 16px; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; border-radius: 4px; border: none; cursor: pointer; gap: 6px; }
+    .btn-dark { background: var(--ink-dark); color: #FFF; }
+    .btn-sage { background: var(--sage); color: #FFF; }
+    .btn-gold { background: var(--gold); color: var(--ink-dark); }
+    .btn-crimson { background: var(--crimson); color: #FFF; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #EAE2D3; vertical-align: top; }
+    th { font-size: 0.75rem; text-transform: uppercase; color: var(--text-muted); }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; }
+    .pill-available { background: #E3F5EC; color: #176A3F; }
+    .pill-reserved { background: #FFF4D6; color: #8A5D00; }
+    .pill-sold { background: #FDE8E8; color: #9B1C1C; }
+    .pill-draft { background: #E8E6E1; color: #4A443B; }
+    @media (max-width: 720px) {
+      table, thead, tbody, th, td, tr { display: block; }
+      thead { display: none; }
+      tr { border: 1px solid #D8C8A8; border-radius: 6px; padding: 10px; margin-bottom: 10px; background: #FAF8F5; }
+      td { border: none; padding: 4px 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>TallSlimCollins Studio Manager</h1>
+      <div style="font-size: 0.75rem; color: #DFC08C;">3117 Spottswood Workshop · Direct Sales &amp; Inventory</div>
+    </div>
+    <div style="display: flex; gap: 8px; align-items: center;">
+      <span class="badge-test">Stripe Test Mode</span>
+      <a href="/custom-wall-art.html" class="btn btn-gold" style="text-decoration:none;">Storefront Preview &nearr;</a>
+    </div>
+  </header>
+
+  <div class="container">
+    <div id="login-card" class="card" style="max-width: 440px; margin: 40px auto;">
+      <h2>Owner Sign-In</h2>
+      <form id="login-form">
+        <label for="admin-pw">Studio Manager Password</label>
+        <input type="password" id="admin-pw" required autocomplete="current-password">
+        <button type="submit" class="btn btn-dark" style="width:100%;">Unlock Studio Manager</button>
+        <p id="login-err" style="color:var(--crimson); font-size:0.84rem; margin-top:8px;"></p>
+      </form>
+    </div>
+
+    <div id="dashboard-wrap" style="display:none;">
+      <div class="metrics-grid" id="metrics-grid"></div>
+
+      <div class="card">
+        <h2>Quick Actions &amp; Exports (CSV / Backup)</h2>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <a href="/api/admin/export/inventory" class="btn btn-dark">Export Inventory CSV</a>
+          <a href="/api/admin/export/orders" class="btn btn-dark">Export Orders CSV</a>
+          <a href="/api/admin/export/tax" class="btn btn-dark">Export Tax Totals CSV</a>
+          <button type="button" class="btn btn-sage" id="btn-reconcile">Reconcile Stale Reservations</button>
+          <button type="button" class="btn btn-gold" id="btn-backup">Create SQLite Backup</button>
+        </div>
+        <p id="quick-action-msg" style="font-size:0.84rem; margin-top:8px; color:var(--sage-deep);"></p>
+      </div>
+
+      <div class="card">
+        <h2>Studio Artwork Inventory (Live &amp; Drafts)</h2>
+        <div id="inventory-table-wrap"></div>
+      </div>
+
+      <div class="card">
+        <h2>Add / Edit Artwork (iPhone &amp; Desktop)</h2>
+        <form id="artwork-form">
+          <div class="form-grid">
+            <div>
+              <label>SKU (e.g. TSC-ORIG-001 or TSC-SQ-007)</label>
+              <input type="text" name="sku" required placeholder="TSC-SQ-007">
+            </div>
+            <div>
+              <label>Confirmed Title</label>
+              <input type="text" name="title" placeholder="Put Out to Pasture">
+            </div>
+            <div>
+              <label>Price (USD $)</label>
+              <input type="number" step="0.01" name="price_usd" required placeholder="75.00">
+            </div>
+            <div>
+              <label>Genuine Prior Price (USD $, optional discount display)</label>
+              <input type="number" step="0.01" name="prior_price_usd" placeholder="Leave blank unless discounted">
+            </div>
+            <div>
+              <label>Width (inches)</label>
+              <input type="number" step="0.1" name="width_in" value="16" required>
+            </div>
+            <div>
+              <label>Height (inches)</label>
+              <input type="number" step="0.1" name="height_in" value="16" required>
+            </div>
+            <div>
+              <label>Depth (inches)</label>
+              <input type="number" step="0.1" name="depth_in" value="1.5" required>
+            </div>
+            <div>
+              <label>Bundle Pair Group</label>
+              <select name="pair_group">
+                <option value="">None (Individual Price Only)</option>
+                <option value="SQUARE-2-FOR-100">SQUARE-2-FOR-100 (Any 2 for $100)</option>
+              </select>
+            </div>
+          </div>
+          <label>Description</label>
+          <textarea name="description" rows="2" placeholder="Printed on heavy fabric and gallery-wrapped over 1.5-inch wood stretcher frame..."></textarea>
+          <div class="form-grid">
+            <div>
+              <label>Existing/Uploaded Image URL</label>
+              <input type="text" name="image_url" placeholder="/assets/workshop-fabric-art/put-out-to-pasture-stretched-full.webp">
+            </div>
+            <div>
+              <label>Image Accessible Alt Text</label>
+              <input type="text" name="image_alt" placeholder="Stretched fabric wall art in Memphis studio">
+            </div>
+          </div>
+          <div style="display:flex; gap:18px; align-items:center; margin:8px 0 14px; flex-wrap:wrap;">
+            <label style="display:flex; align-items:center; gap:6px; margin:0;">
+              <input type="checkbox" name="photo_verified" style="width:auto; margin:0;"> Photo &amp; SKU Match Verified
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; margin:0;">
+              <input type="checkbox" name="published" style="width:auto; margin:0;"> Publish Live to Storefront
+            </label>
+          </div>
+          <button type="submit" class="btn btn-sage">Save Artwork</button>
+          <span id="artwork-msg" style="font-size:0.85rem; margin-left:10px;"></span>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Record Manual External Sale (Venmo Business, PayPal, Cash, Marketplace)</h2>
+        <form id="external-sale-form">
+          <div class="form-grid">
+            <div>
+              <label>SKU(s) Sold (comma-separated)</label>
+              <input type="text" name="skus" required placeholder="TSC-ORIG-001">
+            </div>
+            <div>
+              <label>Payment Channel</label>
+              <select name="channel">
+                <option value="venmo_business">Venmo Business</option>
+                <option value="paypal">PayPal</option>
+                <option value="cash">Cash (Local Pickup)</option>
+                <option value="marketplace">Facebook Marketplace</option>
+              </select>
+            </div>
+            <div>
+              <label>Payment Reference / Receipt ID</label>
+              <input type="text" name="payment_reference" required placeholder="VENMO-901-88412">
+            </div>
+            <div>
+              <label>Actual Amount Collected (USD $)</label>
+              <input type="number" step="0.01" name="actual_amount_usd" required placeholder="225.00">
+            </div>
+            <div>
+              <label>Customer Name</label>
+              <input type="text" name="customer_name" placeholder="Buyer Name">
+            </div>
+            <div>
+              <label>Private Pickup Notes</label>
+              <input type="text" name="pickup_notes" placeholder="Picked up Saturday afternoon">
+            </div>
+          </div>
+          <button type="submit" class="btn btn-crimson">Record Paid External Sale &amp; Lock Stock</button>
+          <span id="ext-sale-msg" style="font-size:0.85rem; margin-left:10px;"></span>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Orders &amp; Local Memphis Pickup Management</h2>
+        <div id="orders-table-wrap"></div>
+      </div>
+
+      <div class="card">
+        <h2>Custom Commissions &amp; Quotes</h2>
+        <div id="commissions-table-wrap"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const fmtUsd = cents => '$' + (Number(cents || 0) / 100).toFixed(2);
+
+    async function loadDashboard() {
+      const res = await fetch('/api/admin/dashboard');
+      if (res.status === 401) {
+        document.getElementById('login-card').style.display = 'block';
+        document.getElementById('dashboard-wrap').style.display = 'none';
+        return;
+      }
+      const data = await res.json();
+      document.getElementById('login-card').style.display = 'none';
+      document.getElementById('dashboard-wrap').style.display = 'block';
+
+      const f = data.financials;
+      document.getElementById('metrics-grid').innerHTML = `
+        <div class="metric-box"><div class="label">Revenue (Ex-Tax)</div><div class="val">${fmtUsd(f.gross_revenue_ex_tax_cents)}</div></div>
+        <div class="metric-box"><div class="label">Sales Tax Liability</div><div class="val">${fmtUsd(f.sales_tax_collected_liability_cents)}</div></div>
+        <div class="metric-box"><div class="label">Processor Fees</div><div class="val">${fmtUsd(f.processor_fees_cents)}</div></div>
+        <div class="metric-box"><div class="label">Studio Expenses</div><div class="val">${fmtUsd(f.recorded_expenses_cents)}</div></div>
+        <div class="metric-box"><div class="label">Net Profit</div><div class="val">${fmtUsd(f.net_profit_cents)}</div></div>
+      `;
+
+      document.getElementById('inventory-table-wrap').innerHTML = `
+        <table>
+          <thead><tr><th>SKU</th><th>Title / Label</th><th>Dimensions</th><th>Price</th><th>Offer</th><th>State</th><th>Visibility</th><th>Action</th></tr></thead>
+          <tbody>
+            ${data.artworks.map(a => `
+              <tr>
+                <td><strong>${a.sku}</strong></td>
+                <td>${a.title || a.descriptive_label}</td>
+                <td>${a.width_in}" × ${a.height_in}" × ${a.depth_in}"</td>
+                <td>${fmtUsd(a.price_cents)}${a.prior_price_cents ? ` <s style="color:#777">${fmtUsd(a.prior_price_cents)}</s>` : ''}</td>
+                <td>${a.pair_group || '—'}</td>
+                <td><span class="pill pill-${a.stock_state}">${a.stock_state}</span></td>
+                <td><span class="pill ${a.published ? 'pill-available' : 'pill-draft'}">${a.published ? 'Published' : 'Draft'}</span></td>
+                <td>
+                  <button class="btn btn-gold" onclick="togglePublish('${a.sku}', ${a.published ? 0 : 1}, ${a.photo_verified})">
+                    ${a.published ? 'Unpublish' : 'Verify & Publish'}
+                  </button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+
+      document.getElementById('orders-table-wrap').innerHTML = data.orders.length === 0
+        ? '<p style="color:var(--text-muted); font-size:0.9rem;">No orders recorded yet.</p>'
+        : `<table>
+            <thead><tr><th>Order ID</th><th>Channel</th><th>Items</th><th>Total (Tax)</th><th>Payment</th><th>Pickup State</th><th>Action</th></tr></thead>
+            <tbody>
+              ${data.orders.map(o => `
+                <tr>
+                  <td><strong>${o.order_id}</strong><br><small>${o.customer_name || ''} ${o.customer_email || ''}</small></td>
+                  <td>${o.channel}</td>
+                  <td>${(o.items || []).map(i => i.sku).join(', ')}</td>
+                  <td>${fmtUsd(o.total_cents)} <small>(${fmtUsd(o.tax_cents)} tax)</small></td>
+                  <td><span class="pill pill-${o.payment_state === 'paid' ? 'available' : 'reserved'}">${o.payment_state}</span></td>
+                  <td>${o.fulfillment_state}</td>
+                  <td>
+                    <button class="btn btn-sage" onclick="markCollected('${o.order_id}')">Mark Collected</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>`;
+
+      document.getElementById('commissions-table-wrap').innerHTML = data.commissions.length === 0
+        ? '<p style="color:var(--text-muted); font-size:0.9rem;">No commission inquiries yet.</p>'
+        : `<table>
+            <thead><tr><th>ID</th><th>Client</th><th>Dimensions</th><th>Project</th><th>Status / Quote</th></tr></thead>
+            <tbody>
+              ${data.commissions.map(c => `
+                <tr>
+                  <td><strong>${c.commission_id}</strong></td>
+                  <td>${c.customer_name}<br><small>${c.customer_email}</small></td>
+                  <td>${c.approx_dimensions}</td>
+                  <td>${c.project_description}</td>
+                  <td><span class="pill pill-draft">${c.status}</span> ${c.quote_cents ? fmtUsd(c.quote_cents) : 'Quote pending'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>`;
+    }
+
+    window.togglePublish = async (sku, publishFlag, photoVerified) => {
+      const res = await fetch('/api/admin/artworks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku, published: publishFlag === 1, photo_verified: publishFlag === 1 ? true : Boolean(photoVerified) })
+      });
+      const out = await res.json();
+      if (!res.ok) alert(out.error || 'Could not update artwork');
+      loadDashboard();
+    };
+
+    window.markCollected = async (orderId) => {
+      await fetch('/api/admin/orders/pickup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order_id: orderId, fulfillment_state: 'collected' })
+      });
+      loadDashboard();
+    };
+
+    document.getElementById('login-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const password = document.getElementById('admin-pw').value;
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+      if (!res.ok) {
+        document.getElementById('login-err').textContent = 'Invalid password.';
+        return;
+      }
+      loadDashboard();
+    });
+
+    document.getElementById('artwork-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const images = fd.get('image_url')
+        ? [{ url: fd.get('image_url').trim(), alt: (fd.get('image_alt') || fd.get('title') || 'Studio Artwork').trim() }]
+        : undefined;
+      const payload = {
+        sku: fd.get('sku'),
+        title: fd.get('title'),
+        descriptive_label: fd.get('title'),
+        price_cents: Math.round(Number(fd.get('price_usd')) * 100),
+        prior_price_cents: fd.get('prior_price_usd') ? Math.round(Number(fd.get('prior_price_usd')) * 100) : null,
+        width_in: Number(fd.get('width_in')),
+        height_in: Number(fd.get('height_in')),
+        depth_in: Number(fd.get('depth_in')),
+        pair_group: fd.get('pair_group') || null,
+        description: fd.get('description'),
+        photo_verified: fd.get('photo_verified') === 'on',
+        published: fd.get('published') === 'on',
+        ...(images ? { images } : {})
+      };
+      const res = await fetch('/api/admin/artworks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const out = await res.json();
+      document.getElementById('artwork-msg').textContent = res.ok ? `Saved ${out.artwork.sku}` : out.error;
+      if (res.ok) loadDashboard();
+    });
+
+    document.getElementById('external-sale-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const payload = {
+        skus: String(fd.get('skus')).split(',').map(s => s.trim()).filter(Boolean),
+        channel: fd.get('channel'),
+        payment_reference: fd.get('payment_reference'),
+        actual_amount_cents: Math.round(Number(fd.get('actual_amount_usd')) * 100),
+        customer_name: fd.get('customer_name'),
+        pickup_notes: fd.get('pickup_notes')
+      };
+      const res = await fetch('/api/admin/external-sale', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const out = await res.json();
+      document.getElementById('ext-sale-msg').textContent = res.ok ? `Recorded ${out.order_id}` : out.error;
+      if (res.ok) loadDashboard();
+    });
+
+    document.getElementById('btn-reconcile').addEventListener('click', async () => {
+      const res = await fetch('/api/admin/reconcile', { method: 'POST' });
+      const out = await res.json();
+      document.getElementById('quick-action-msg').textContent = `Reconciliation completed (${(out.results || []).length} reservations processed).`;
+      loadDashboard();
+    });
+
+    document.getElementById('btn-backup').addEventListener('click', async () => {
+      const res = await fetch('/api/admin/backup', { method: 'POST' });
+      const out = await res.json();
+      document.getElementById('quick-action-msg').textContent = res.ok ? `Backup created: ${out.backup_file}` : out.error;
+    });
+
+    loadDashboard();
+  </script>
+</body>
+</html>
