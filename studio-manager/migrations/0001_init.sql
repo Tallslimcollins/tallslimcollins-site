@@ -1,5 +1,23 @@
 -- Cloudflare D1 / SQLite Schema Migration 0001
--- TallSlimCollins Studio Manager — Phase 1
+-- TallSlimCollins Studio Manager — Phase 1 (Hardened Milestone A3)
+
+CREATE TABLE IF NOT EXISTS studio_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO studio_settings (key, value, updated_at) VALUES
+  ('maintenance_mode', '0', '2026-11-28T00:00:00.000Z'),
+  ('requires_post_restore_reconciliation', '0', '2026-11-28T00:00:00.000Z'),
+  ('last_backup_snapshot_id', '', '2026-11-28T00:00:00.000Z'),
+  ('last_backup_at', '', '2026-11-28T00:00:00.000Z');
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  window_start_ms INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS artworks (
   sku TEXT PRIMARY KEY,
@@ -112,7 +130,11 @@ CREATE TABLE IF NOT EXISTS notifications (
   recipient TEXT NOT NULL,
   subject TEXT NOT NULL,
   body_text TEXT NOT NULL,
-  delivery_status TEXT NOT NULL DEFAULT 'sent' CHECK (delivery_status IN ('sent', 'queued', ' suppressed_duplicate')),
+  delivery_status TEXT NOT NULL DEFAULT 'queued' CHECK (delivery_status IN ('queued', 'pending', 'sent', 'failed', 'suppressed_duplicate')),
+  provider_message_id TEXT NULL,
+  error_message TEXT NULL,
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  delivered_at TEXT NULL,
   created_at TEXT NOT NULL,
   UNIQUE(order_id, notification_type)
 );

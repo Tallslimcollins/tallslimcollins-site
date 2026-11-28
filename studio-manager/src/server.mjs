@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabase, seedFromCsv } from './db.mjs';
 import { createD1DatabaseAdapter, createR2BucketAdapter } from './d1-r2-adapter.mjs';
-import { createStripeAdapter } from './checkout-service.mjs';
 import { createWorkerHandler, validateImageUploadBytes } from './worker.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -38,8 +37,11 @@ export function createStudioManagerApp({
   dbPath = path.join(REPO_ROOT, 'studio-manager', 'data', 'studio-manager.sqlite'),
   seedCsvPath = path.join(REPO_ROOT, 'docs', 'TSC_Studio_Inventory_Seed.csv'),
   r2RootDir = path.join(REPO_ROOT, 'studio-manager', 'data', 'r2_bucket'),
-  adminPassword = process.env.TSC_ADMIN_PASSWORD || '',
-  webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || 'whsec_test_local_secret',
+  adminPassword = process.env.TSC_ADMIN_PASSWORD ?? `tsc_test_admin_${crypto.randomBytes(12).toString('hex')}`,
+  webhookSecret = process.env.STRIPE_WEBHOOK_SECRET ?? 'whsec_test_local_secret',
+  stripeSecretKey = process.env.STRIPE_SECRET_KEY ?? '',
+  allowLocalStripeMock = process.env.TSC_ALLOW_LOCAL_STRIPE_MOCK ?? 'true',
+  notificationTransport = null,
   taxRateBps = Number(process.env.TSC_MEMPHIS_TAX_RATE_BPS ?? 975),
   stripeAdapter = null,
   baseUrl = 'http://localhost:8787'
@@ -51,20 +53,21 @@ export function createStudioManagerApp({
     seedFromCsv(db, seedCsvPath);
   }
 
-  const effectiveAdminPassword = adminPassword || `tsc_test_admin_${crypto.randomBytes(12).toString('hex')}`;
   const d1 = createD1DatabaseAdapter(db);
   const r2 = createR2BucketAdapter(r2RootDir);
-  const stripe = stripeAdapter || createStripeAdapter({ baseUrl });
   const worker = createWorkerHandler();
 
   const workerEnv = {
     DB: d1,
     MEDIA_BUCKET: r2,
-    TSC_ADMIN_PASSWORD: effectiveAdminPassword,
+    TSC_ADMIN_PASSWORD: adminPassword,
     STRIPE_WEBHOOK_SECRET: webhookSecret,
+    STRIPE_SECRET_KEY: stripeSecretKey,
+    TSC_ALLOW_LOCAL_STRIPE_MOCK: String(allowLocalStripeMock),
     TSC_MEMPHIS_TAX_RATE_BPS: String(taxRateBps),
     TSC_OWNER_ALERT_EMAIL: 'info@tallslimcollins.com',
-    STRIPE_ADAPTER: stripe
+    ...(notificationTransport ? { NOTIFICATION_TRANSPORT: notificationTransport } : {}),
+    ...(stripeAdapter ? { STRIPE_ADAPTER: stripeAdapter } : {})
   };
 
   const server = http.createServer(async (req, res) => {
@@ -73,7 +76,6 @@ export function createStudioManagerApp({
       const fullUrl = new URL(req.url, actualHost);
       const pathname = fullUrl.pathname;
 
-      // Convert Node req into Web Standard Request and route through the Cloudflare Worker handler first!
       const hasBody = !['GET', 'HEAD'].includes(req.method);
       const rawBody = hasBody ? await readRawBody(req) : undefined;
       const headers = new Headers();
@@ -89,7 +91,10 @@ export function createStudioManagerApp({
       });
 
       const workerResp = await worker.fetch(webReq, workerEnv);
-      if (workerResp) {
+      const isWorkerUnmatched =
+        workerResp && workerResp.status === 404 && workerResp.headers.get('x-worker-unmatched') === '1';
+
+      if (workerResp && !isWorkerUnmatched) {
         const respHeaders = {};
         workerResp.headers.forEach((val, key) => {
           respHeaders[key] = val;
@@ -99,24 +104,7 @@ export function createStudioManagerApp({
         return res.end(Buffer.from(ab));
       }
 
-      // Serve Studio Manager Admin UI at /admin
-      if (req.method === 'GET' && (pathname === '/admin' || pathname === '/admin/')) {
-        const adminHtml = fs.readFileSync(path.join(REPO_ROOT, 'studio-manager', 'public', 'admin.html'), 'utf8');
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        return res.end(adminHtml);
-      }
-
-      // Serve Widget JS at both /studio-manager/public/tsc-wall-art-widget.js and /studio-manager/tsc-wall-art-widget.js
-      if (
-        req.method === 'GET' &&
-        (pathname === '/studio-manager/tsc-wall-art-widget.js' || pathname === '/studio-manager/public/tsc-wall-art-widget.js')
-      ) {
-        const js = fs.readFileSync(path.join(REPO_ROOT, 'studio-manager', 'public', 'tsc-wall-art-widget.js'), 'utf8');
-        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-        return res.end(js);
-      }
-
-      // Static files from repository root
+      // Local static file fallback for repository root assets/pages during local staging preview
       if (req.method === 'GET') {
         const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         const resolved = path.resolve(REPO_ROOT, relPath);
@@ -142,6 +130,16 @@ export function createStudioManagerApp({
         }
       }
 
+      if (workerResp) {
+        const respHeaders = {};
+        workerResp.headers.forEach((val, key) => {
+          respHeaders[key] = val;
+        });
+        const ab = await workerResp.arrayBuffer();
+        res.writeHead(workerResp.status, respHeaders);
+        return res.end(Buffer.from(ab));
+      }
+
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Endpoint not found.' }));
     } catch (err) {
@@ -157,8 +155,7 @@ export function createStudioManagerApp({
     worker,
     workerEnv,
     server,
-    stripe,
-    adminPassword: effectiveAdminPassword,
+    adminPassword,
     webhookSecret,
     taxRateBps
   };
@@ -168,7 +165,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const port = Number(process.env.PORT || 8787);
   const app = createStudioManagerApp({ baseUrl: `http://localhost:${port}` });
   app.server.listen(port, () => {
-    console.log(`TSC Studio Manager Phase 1 (Cloudflare Workers + D1 + R2 Runtime · TEST MODE) listening on http://localhost:${port}`);
+    console.log(`TSC Studio Manager Phase 1 (Hardened Milestone A3 · TEST MODE) listening on http://localhost:${port}`);
     console.log(`- Storefront Integration: http://localhost:${port}/custom-wall-art.html`);
     console.log(`- Private Studio Manager Admin: http://localhost:${port}/admin`);
   });

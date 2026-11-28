@@ -1,12 +1,21 @@
 /**
- * TallSlimCollins Studio Manager — Cloudflare Workers + D1 + R2 Entrypoint (Phase 1)
+ * Hardened TallSlimCollins Studio Manager — Cloudflare Workers + D1 + R2 Entrypoint (Milestone A3)
  *
- * Uses 100% Web-Standard APIs (Request, Response, URL, TextEncoder, crypto.subtle)
- * plus Cloudflare D1 (`env.DB`) and Cloudflare R2 (`env.MEDIA_BUCKET`).
- * Also runs identically on Node.js 22 via `d1-r2-adapter.mjs`.
+ * 100% Web-Standard implementation (zero `node:*` imports in this module or its dependency graph).
  */
-import { calculateBasketPricing } from './db.mjs';
-import { createD1AndR2BackupSnapshot, restoreD1AndR2BackupSnapshot } from './d1-r2-adapter.mjs';
+import { calculateBasketPricing } from './pricing.mjs';
+import { createWebStripeAdapter } from './stripe-web.mjs';
+import {
+  getStudioSettingsMap,
+  setStudioSetting,
+  createD1AndR2BackupSnapshot,
+  restoreD1AndR2BackupSnapshot
+} from './backup-service.mjs';
+import {
+  buildOrderNotificationMessages,
+  dispatchQueuedNotificationsD1
+} from './notification-service.mjs';
+import { ADMIN_HTML, WIDGET_JS } from './static-assets.mjs';
 
 const encoder = new TextEncoder();
 
@@ -41,8 +50,15 @@ function timingSafeEqualHex(a, b) {
 }
 
 export async function verifyStripeWebhookSignatureWeb(rawBodyText, sigHeader, webhookSecret, toleranceSec = 300) {
-  if (!sigHeader || !webhookSecret) {
-    throw Object.assign(new Error('Missing Stripe-Signature header or webhook secret.'), { statusCode: 400, code: 'INVALID_SIGNATURE' });
+  // Fail closed if webhook secret is missing or blank!
+  if (!webhookSecret || String(webhookSecret).trim().length < 8) {
+    throw Object.assign(
+      new Error('Stripe webhook secret is not configured. Failing closed.'),
+      { statusCode: 503, code: 'WEBHOOK_SECRET_NOT_CONFIGURED' }
+    );
+  }
+  if (!sigHeader) {
+    throw Object.assign(new Error('Missing Stripe-Signature header.'), { statusCode: 400, code: 'INVALID_SIGNATURE' });
   }
   const parts = String(sigHeader).split(',').map(s => s.trim());
   let timestamp = null;
@@ -121,7 +137,22 @@ function base64ToUint8Array(b64) {
   return bytes;
 }
 
-function jsonResponse(statusCode, payload, extraHeaders = {}) {
+function resolveCorsOrigin(request, env) {
+  const reqOrigin = request.headers.get('origin') || '';
+  const allowedList = String(
+    env?.TSC_ALLOWED_ORIGINS || 'https://tallslimcollins.com,http://localhost:8787,http://127.0.0.1:8787'
+  )
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (reqOrigin && (allowedList.includes(reqOrigin) || reqOrigin.startsWith('http://127.0.0.1:') || reqOrigin.startsWith('http://localhost:'))) {
+    return reqOrigin;
+  }
+  return allowedList[0] || 'https://tallslimcollins.com';
+}
+
+function jsonResponse(statusCode, payload, extraHeaders = {}, request = null, env = null) {
+  const allowOrigin = request ? resolveCorsOrigin(request, env) : 'https://tallslimcollins.com';
   return new Response(JSON.stringify(payload), {
     status: statusCode,
     headers: {
@@ -129,9 +160,11 @@ function jsonResponse(statusCode, payload, extraHeaders = {}) {
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
-      'Access-Control-Allow-Origin': '*',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'Access-Control-Allow-Origin': allowOrigin,
       'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, Stripe-Signature',
+      'Vary': 'Origin',
       ...extraHeaders
     }
   });
@@ -150,50 +183,35 @@ function fmtUsd(cents) {
   return '$' + (Number(cents || 0) / 100).toFixed(2);
 }
 
-function buildOrderNotificationMessages(order, items, ownerEmail = 'info@tallslimcollins.com') {
-  const itemLines = items
-    .map(i => `- ${i.title_snapshot} (${i.sku}): ${fmtUsd(i.effective_price_cents)}${i.discount_share_cents > 0 ? ` (2-for-$100 pair savings -${fmtUsd(i.discount_share_cents)})` : ''}`)
-    .join('\n');
-
-  const customerSubject = `TallSlimCollins Studio Receipt & Local Memphis Pickup — Order ${order.order_id}`;
-  const customerBody = [
-    `Thank you for collecting original work from TallSlimCollins Studio.`,
-    ``,
-    `Order ID: ${order.order_id}`,
-    `Payment Status: PAID (${fmtUsd(order.total_cents)})`,
-    `Payment Reference: ${order.payment_reference || order.stripe_session_id || 'Confirmed'}`,
-    ``,
-    `Purchased Studio Artwork:`,
-    itemLines,
-    ``,
-    `Subtotal: ${fmtUsd(order.subtotal_cents)}`,
-    order.discount_cents > 0 ? `Pair Discount: -${fmtUsd(order.discount_cents)}` : null,
-    `Tennessee / Memphis Sales Tax: ${fmtUsd(order.tax_cents)}`,
-    `Total Paid: ${fmtUsd(order.total_cents)}`,
-    ``,
-    `LOCAL MEMPHIS PICKUP ARRANGEMENT:`,
-    `Your artwork is reserved for you at the Memphis studio. Stevan will contact you directly to schedule your private pickup window. To coordinate immediately, reply or email ${ownerEmail} and reference Order ID ${order.order_id}.`
-  ].filter(Boolean).join('\n');
-
-  const ownerSubject = `[TSC STUDIO SALE] Order ${order.order_id} — ${fmtUsd(order.total_cents)} (${items.map(i => i.sku).join(', ')})`;
-  const ownerBody = [
-    `Confirmed Studio Artwork Sale (${order.channel})`,
-    `Order ID: ${order.order_id}`,
-    `Buyer: ${order.customer_name || 'Customer'} <${order.customer_email || 'no-email'}> ${order.customer_phone || ''}`.trim(),
-    `SKUs Sold: ${items.map(i => i.sku).join(', ')}`,
-    `Net Before Tax: ${fmtUsd(order.total_cents - order.tax_cents)}`,
-    `Tax Collected: ${fmtUsd(order.tax_cents)}`,
-    `Total Paid: ${fmtUsd(order.total_cents)}`,
-    `Action Required: Contact buyer to arrange private Memphis pickup and mark collected in Studio Manager (/admin).`
-  ].join('\n');
-
-  return { customerSubject, customerBody, ownerSubject, ownerBody };
+/**
+ * D1-backed sliding window rate limiter.
+ */
+async function enforceRateLimitD1(d1, bucketKey, { maxRequests = 10, windowMs = 15 * 60 * 1000 } = {}) {
+  const nowMs = Date.now();
+  const row = await d1.prepare('SELECT count, window_start_ms FROM rate_limits WHERE bucket_key = ?').bind(bucketKey).first();
+  if (!row || nowMs - Number(row.window_start_ms) >= windowMs) {
+    await d1.prepare(`
+      INSERT INTO rate_limits (bucket_key, count, window_start_ms)
+      VALUES (?, 1, ?)
+      ON CONFLICT(bucket_key) DO UPDATE SET count = 1, window_start_ms = excluded.window_start_ms
+    `).bind(bucketKey, nowMs).run();
+    return;
+  }
+  if (Number(row.count) >= maxRequests) {
+    throw Object.assign(new Error('Too many requests. Please wait before retrying.'), {
+      statusCode: 429,
+      code: 'RATE_LIMITED'
+    });
+  }
+  await d1.prepare('UPDATE rate_limits SET count = count + 1 WHERE bucket_key = ?').bind(bucketKey).run();
 }
 
 /**
- * Process a verified Stripe webhook event idempotently on D1 (`env.DB`).
+ * Process a verified Stripe webhook event idempotently on D1 (`env.DB`),
+ * queueing notifications with `delivery_status = 'queued'` and then dispatching via `dispatchQueuedNotificationsD1`.
  */
-export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = 'info@tallslimcollins.com') {
+export async function processStripeWebhookEventD1(d1, event, env = {}) {
+  const ownerAlertEmail = env.TSC_OWNER_ALERT_EMAIL || 'info@tallslimcollins.com';
   if (!event || !event.id || !event.type) {
     throw Object.assign(new Error('Invalid Stripe event payload.'), { statusCode: 400, code: 'INVALID_EVENT' });
   }
@@ -265,8 +283,6 @@ export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = '
     const customerEmail = obj.customer_details?.email || order.customer_email || 'buyer@example.com';
     const customerName = obj.customer_details?.name || order.customer_name || 'Studio Collector';
     const paymentRef = obj.payment_intent || obj.id || order.payment_reference;
-    const sendReceiptNow = Number(order.customer_receipt_sent) === 0;
-    const sendOwnerAlertNow = Number(order.owner_alert_sent) === 0;
 
     const updatedOrderForMsg = {
       ...order,
@@ -276,6 +292,7 @@ export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = '
     };
     const msgs = buildOrderNotificationMessages(updatedOrderForMsg, items, ownerAlertEmail);
 
+    // Note: customer_receipt_sent / owner_alert_sent stay 0 until dispatchQueuedNotificationsD1 confirms delivery!
     const batchStmts = [
       d1.prepare(`
         UPDATE orders
@@ -285,8 +302,6 @@ export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = '
             payment_reference = COALESCE(?, payment_reference),
             customer_email = ?,
             customer_name = ?,
-            customer_receipt_sent = 1,
-            owner_alert_sent = 1,
             updated_at = ?
         WHERE order_id = ?
       `).bind(feeCents, paymentRef, customerEmail, customerName, nowIso, order.order_id),
@@ -299,24 +314,15 @@ export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = '
       );
     }
 
-    if (sendReceiptNow) {
-      batchStmts.push(
-        d1.prepare(`
-          INSERT OR IGNORE INTO notifications (notification_id, order_id, notification_type, recipient, subject, body_text, delivery_status, created_at)
-          VALUES (?, ?, 'customer_receipt', ?, ?, ?, 'sent', ?)
-        `).bind(`NTF-RCPT-${order.order_id}`, order.order_id, customerEmail, msgs.customerSubject, msgs.customerBody, nowIso)
-      );
-    }
-    if (sendOwnerAlertNow) {
-      batchStmts.push(
-        d1.prepare(`
-          INSERT OR IGNORE INTO notifications (notification_id, order_id, notification_type, recipient, subject, body_text, delivery_status, created_at)
-          VALUES (?, ?, 'owner_alert', ?, ?, ?, 'sent', ?)
-        `).bind(`NTF-OWN-${order.order_id}`, order.order_id, ownerAlertEmail, msgs.ownerSubject, msgs.ownerBody, nowIso)
-      );
-    }
-
     batchStmts.push(
+      d1.prepare(`
+        INSERT OR IGNORE INTO notifications (notification_id, order_id, notification_type, recipient, subject, body_text, delivery_status, created_at)
+        VALUES (?, ?, 'customer_receipt', ?, ?, ?, 'queued', ?)
+      `).bind(`NTF-RCPT-${order.order_id}`, order.order_id, customerEmail, msgs.customerSubject, msgs.customerBody, nowIso),
+      d1.prepare(`
+        INSERT OR IGNORE INTO notifications (notification_id, order_id, notification_type, recipient, subject, body_text, delivery_status, created_at)
+        VALUES (?, ?, 'owner_alert', ?, ?, ?, 'queued', ?)
+      `).bind(`NTF-OWN-${order.order_id}`, order.order_id, ownerAlertEmail, msgs.ownerSubject, msgs.ownerBody, nowIso),
       d1.prepare(`
         INSERT INTO payment_events (provider_event_id, order_id, event_type, environment, processing_state, summary, created_at)
         VALUES (?, ?, ?, 'test', 'processed', ?, ?)
@@ -324,7 +330,7 @@ export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = '
         event.id,
         order.order_id,
         event.type,
-        `Confirmed paid (${order.total_cents} cents); receipt_dispatched=${sendReceiptNow ? 1 : 0}; owner_alert_dispatched=${sendOwnerAlertNow ? 1 : 0}`,
+        `Confirmed paid (${order.total_cents} cents); notifications queued for delivery`,
         nowIso
       ),
       d1.prepare(`INSERT INTO audit_log (action, actor, timestamp, affected_ids, reason) VALUES (?, ?, ?, ?, ?)`).bind(
@@ -337,12 +343,20 @@ export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = '
     );
 
     await d1.batch(batchStmts);
+
+    // Attempt actual notification delivery via configured transport
+    const deliveryOutcomes = await dispatchQueuedNotificationsD1(d1, env, { orderId: order.order_id });
+    const receiptOutcome = deliveryOutcomes.find(o => o.notification_type === 'customer_receipt');
+    const ownerOutcome = deliveryOutcomes.find(o => o.notification_type === 'owner_alert');
+
     return {
       status: 'paid',
       order_id: order.order_id,
       skus_sold: skus,
-      customer_receipt_dispatched: sendReceiptNow,
-      owner_alert_dispatched: sendOwnerAlertNow
+      customer_receipt_delivery: receiptOutcome?.status || 'queued',
+      owner_alert_delivery: ownerOutcome?.status || 'queued',
+      customer_receipt_dispatched: receiptOutcome?.status === 'sent',
+      owner_alert_dispatched: ownerOutcome?.status === 'sent'
     };
   }
 
@@ -355,7 +369,6 @@ export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = '
       return { status: 'ignored_already_paid', order_id: order.order_id };
     }
 
-    // Record failed payment attempt; if terminal failure or requested release, mark payment_state = 'failed'
     const releaseOnFail = event.type === 'checkout.session.async_payment_failed' || obj.release_reservation === true;
     const stmts = [
       d1.prepare(`
@@ -454,9 +467,23 @@ export async function processStripeWebhookEventD1(d1, event, ownerAlertEmail = '
 }
 
 /**
- * Atomic D1 reservation + Stripe Checkout Session creation.
+ * Atomic D1 reservation + Stripe Checkout Session creation (with 35-minute expiry buffer and maintenance lock check).
  */
-export async function reserveAndCreateCheckoutSessionD1(d1, stripe, payload, { taxRateBps = 975, reservationMinutes = 30, originUrl = '' } = {}) {
+export async function reserveAndCreateCheckoutSessionD1(
+  d1,
+  stripe,
+  payload,
+  { taxRateBps = 975, reservationMinutes = 35, originUrl = '' } = {}
+) {
+  // Check maintenance mode & post-restore reconciliation gate first!
+  const settings = await getStudioSettingsMap(d1);
+  if (settings.maintenance_mode === '1' || settings.requires_post_restore_reconciliation === '1') {
+    throw Object.assign(
+      new Error('Studio checkout is temporarily paused for inventory maintenance and Stripe reconciliation.'),
+      { statusCode: 503, code: 'MAINTENANCE_LOCK_ACTIVE' }
+    );
+  }
+
   if (
     payload.price !== undefined ||
     payload.price_cents !== undefined ||
@@ -518,7 +545,8 @@ export async function reserveAndCreateCheckoutSessionD1(d1, stripe, payload, { t
   const pricing = calculateBasketPricing(selectedArtworks, { taxRateBps });
   const now = new Date();
   const nowIso = now.toISOString();
-  const effectiveMinutes = Math.max(30, Number(reservationMinutes) || 30);
+  // Minimum 35-minute buffer to avoid Stripe's 30-minute cutoff during network latency
+  const effectiveMinutes = Math.max(35, Number(reservationMinutes) || 35);
   const expiresAtDate = new Date(now.getTime() + effectiveMinutes * 60 * 1000);
   const expiresAtIso = expiresAtDate.toISOString();
   const expiresAtUnix = Math.floor(expiresAtDate.getTime() / 1000);
@@ -534,9 +562,6 @@ export async function reserveAndCreateCheckoutSessionD1(d1, stripe, payload, { t
   const customerPhone = String(payload.customer_phone || '').trim();
   const marketingOptIn = payload.marketing_opt_in === true ? 1 : 0;
 
-  // Atomic D1 batch reservation:
-  // If any SKU was concurrently claimed between our read and this batch,
-  // `trg_reservations_require_available_artwork` or `idx_active_reservation_per_sku` aborts and rolls back the entire batch!
   const reserveStmts = [
     d1.prepare(`
       INSERT INTO orders (
@@ -620,7 +645,6 @@ export async function reserveAndCreateCheckoutSessionD1(d1, stripe, payload, { t
     throw err;
   }
 
-  // Step 2: Create Stripe Checkout Session
   try {
     const session = await stripe.createCheckoutSession({
       orderId,
@@ -648,7 +672,7 @@ export async function reserveAndCreateCheckoutSessionD1(d1, stripe, payload, { t
       pricing
     };
   } catch (sessionErr) {
-    const reconciled = await stripe.findSessionByIdempotencyKey(idempotencyKey).catch(() => null);
+    const reconciled = await stripe.findSessionByIdempotencyKey(idempotencyKey, orderId).catch(() => null);
     if (reconciled && reconciled.id) {
       const updatedIso = new Date().toISOString();
       await d1.batch([
@@ -707,15 +731,19 @@ export async function reserveAndCreateCheckoutSessionD1(d1, stripe, payload, { t
 }
 
 /**
- * Reconcile stale reservations and delayed/missing webhooks on D1.
+ * Reconcile stale reservations, delayed webhooks, post-backup Stripe sessions, and pending notifications on D1.
  */
-export async function reconcileStaleReservationsD1(d1, stripe, { now = new Date(), ownerAlertEmail = 'info@tallslimcollins.com', includeActiveUnexpired = false } = {}) {
+export async function reconcileStaleReservationsD1(
+  d1,
+  stripe,
+  { now = new Date(), env = {}, includeActiveUnexpired = false } = {}
+) {
   const nowIso = now.toISOString();
   const query = includeActiveUnexpired
     ? `SELECT r.*, o.payment_state, o.order_state, o.total_cents
        FROM reservations r
        JOIN orders o ON o.order_id = r.order_id
-       WHERE r.status = 'active'`
+       WHERE r.status IN ('active', 'held_for_review')`
     : `SELECT r.*, o.payment_state, o.order_state, o.total_cents
        FROM reservations r
        JOIN orders o ON o.order_id = r.order_id
@@ -725,7 +753,7 @@ export async function reconcileStaleReservationsD1(d1, stripe, { now = new Date(
   const { results: candidates } = await stmt.all();
   const results = [];
 
-  for (const res of candidates) {
+  for (const res of candidates || []) {
     if (res.payment_state === 'paid' || res.order_state === 'paid') {
       await d1.prepare(`UPDATE reservations SET status = 'converted_to_sale', updated_at = ? WHERE reservation_id = ?`)
         .bind(nowIso, res.reservation_id)
@@ -744,13 +772,12 @@ export async function reconcileStaleReservationsD1(d1, stripe, { now = new Date(
     }
 
     if (session && session.payment_status === 'paid') {
-      // Delayed or missing webhook reconciled directly from Stripe Session API!
       await processStripeWebhookEventD1(d1, {
         id: `evt_reconcile_paid_${res.order_id}`,
         type: 'checkout.session.completed',
         livemode: false,
         data: { object: session }
-      }, ownerAlertEmail);
+      }, env);
       results.push({ order_id: res.order_id, sku: res.sku, action: 'reconciled_paid' });
     } else if (session && session.status === 'expired' && session.payment_status === 'unpaid') {
       await processStripeWebhookEventD1(d1, {
@@ -758,7 +785,7 @@ export async function reconcileStaleReservationsD1(d1, stripe, { now = new Date(
         type: 'checkout.session.expired',
         livemode: false,
         data: { object: session }
-      }, ownerAlertEmail);
+      }, env);
       results.push({ order_id: res.order_id, sku: res.sku, action: 'released_confirmed_expired' });
     } else if (isPastExpiry) {
       await d1.batch([
@@ -776,12 +803,61 @@ export async function reconcileStaleReservationsD1(d1, stripe, { now = new Date(
     }
   }
 
-  return results;
+  // Post-restore & recent Stripe session scan:
+  // If a backup snapshot was restored from before a Stripe checkout session was even created/completed,
+  // scan recent Stripe sessions (`stripe.listRecentSessions()`) and lock any paid SKUs as `sold`!
+  if (typeof stripe.listRecentSessions === 'function') {
+    const recentSessions = await stripe.listRecentSessions({ limit: 25 }).catch(() => []);
+    for (const sess of recentSessions || []) {
+      if (sess && sess.payment_status === 'paid') {
+        const orderId = sess.client_reference_id || sess.metadata?.order_id;
+        const skusStr = sess.metadata?.skus || '';
+        const sessionSkus = skusStr.split(',').map(s => s.trim()).filter(Boolean);
+        const existingOrder = orderId
+          ? await d1.prepare('SELECT order_id, payment_state FROM orders WHERE order_id = ?').bind(orderId).first()
+          : null;
+
+        if (existingOrder && existingOrder.payment_state !== 'paid') {
+          await processStripeWebhookEventD1(d1, {
+            id: `evt_reconcile_scan_${sess.id}`,
+            type: 'checkout.session.completed',
+            livemode: false,
+            data: { object: sess }
+          }, env);
+          results.push({ order_id: existingOrder.order_id, action: 'reconciled_paid_from_stripe_scan' });
+        } else if (!existingOrder && sessionSkus.length > 0) {
+          // Order was created after the restored snapshot! Re-lock the sold SKUs immediately so they can NEVER be double-sold!
+          const stmts = [];
+          for (const sku of sessionSkus) {
+            stmts.push(
+              d1.prepare(`UPDATE artworks SET stock_state = 'sold', quantity = 0, updated_at = ? WHERE sku = ?`).bind(nowIso, sku)
+            );
+          }
+          stmts.push(
+            d1.prepare(`INSERT INTO audit_log (action, actor, timestamp, affected_ids, reason) VALUES (?, ?, ?, ?, ?)`).bind(
+              'post_restore_stripe_session_sold_lock',
+              'reconciler',
+              nowIso,
+              JSON.stringify([sess.id, ...sessionSkus]),
+              `Locked SKUs sold from post-snapshot paid Stripe session ${sess.id}`
+            )
+          );
+          await d1.batch(stmts);
+          results.push({ stripe_session_id: sess.id, skus: sessionSkus, action: 'locked_post_snapshot_paid_skus' });
+        }
+      }
+    }
+  }
+
+  // Retry any queued/pending/failed notifications
+  const notificationOutcomes = await dispatchQueuedNotificationsD1(d1, env);
+
+  // Clear requires_post_restore_reconciliation flag after successful reconciliation
+  await setStudioSetting(d1, 'requires_post_restore_reconciliation', '0');
+
+  return { reservations: results, notifications: notificationOutcomes };
 }
 
-/**
- * Record external manual sale on D1 using the exact same atomic reservation trigger.
- */
 export async function recordExternalManualSaleD1(d1, {
   skus,
   channel,
@@ -868,8 +944,6 @@ export async function recordExternalManualSaleD1(d1, {
     )
   ];
 
-  // Insert reservation with status = 'converted_to_sale' so `trg_reservations_require_available_artwork`
-  // atomically verifies `stock_state = 'available' AND quantity = 1` inside the D1 batch!
   for (const item of pricing.line_items) {
     stmts.push(
       d1.prepare(`
@@ -921,9 +995,6 @@ export async function recordExternalManualSaleD1(d1, {
   return { order_id: orderId, channel, total_cents: finalTotalCents, skus };
 }
 
-/**
- * Owner refund + explicit restock confirmation on D1.
- */
 export async function refundOrderAndOptionallyRestockD1(d1, {
   orderId,
   confirmReturnCondition = false,
@@ -981,21 +1052,13 @@ export async function refundOrderAndOptionallyRestockD1(d1, {
   };
 }
 
-/**
- * Render an interactive Stripe-Hosted Test Checkout Page for staging/browser verification
- * when running in test simulator mode, allowing one-click testing of:
- * - Successful card payment (4242...4242) -> dispatches signed `checkout.session.completed` webhook
- * - Declined card payment (4000...0002) -> dispatches signed `payment_intent.payment_failed` webhook
- * - Buyer cancel / interrupt -> redirects back to `/custom-wall-art.html?checkout=cancelled&order_token=...`
- * - Session expiration -> dispatches signed `checkout.session.expired` webhook
- */
 function renderTestStripeCheckoutHtml(session, order, items) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Stripe Test Checkout · TallSlimCollins Studio</title>
+  <title>Local Mock Checkout · TallSlimCollins Studio</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F6F9FC; color: #1A1F36; margin: 0; padding: 24px; }
     .checkout-shell { max-width: 860px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
@@ -1015,7 +1078,7 @@ function renderTestStripeCheckoutHtml(session, order, items) {
 <body>
   <div class="checkout-shell">
     <div class="panel">
-      <span class="test-pill">Stripe Test Mode · Local Pickup Only</span>
+      <span class="test-pill">Isolated Local Mock Only · Not Active in Staging</span>
       <h2 style="margin:0 0 6px;">TallSlimCollins Studio</h2>
       <p style="font-size:0.86rem;color:#4F566B;margin-top:0;">Order Reference: <strong>${order.order_id}</strong><br>Session: <code>${session.id}</code></p>
       ${items.map(i => `
@@ -1029,12 +1092,12 @@ function renderTestStripeCheckoutHtml(session, order, items) {
       <div class="total-row"><span>Total Due</span><span>${fmtUsd(order.total_cents)}</span></div>
     </div>
     <div class="panel">
-      <h3 style="margin-top:0;">Complete Test Checkout</h3>
+      <h3 style="margin-top:0;">Complete Isolated Local Mock Checkout</h3>
       <label for="buyer-name">Full Name</label>
       <input id="buyer-name" type="text" value="${order.customer_name || 'Memphis Art Collector'}">
       <label for="buyer-email">Email for Receipt &amp; Private Pickup Coordination</label>
       <input id="buyer-email" type="email" value="${order.customer_email || 'collector@example.com'}">
-      <button type="button" class="btn btn-pay" id="btn-sim-pay">Pay ${fmtUsd(order.total_cents)} (Test Card 4242)</button>
+      <button type="button" class="btn btn-pay" id="btn-sim-pay">Pay ${fmtUsd(order.total_cents)} (Mock Card 4242)</button>
       <button type="button" class="btn btn-decline" id="btn-sim-decline">Simulate Declined Card (4000...0002)</button>
       <button type="button" class="btn btn-cancel" id="btn-sim-cancel">Cancel &amp; Return to Storefront</button>
       <p id="sim-status" style="font-size:0.85rem;margin-top:12px;color:#4F566B;"></p>
@@ -1043,7 +1106,7 @@ function renderTestStripeCheckoutHtml(session, order, items) {
   <script>
     async function triggerAction(action) {
       const statusEl = document.getElementById('sim-status');
-      statusEl.textContent = 'Processing test checkout action...';
+      statusEl.textContent = 'Processing mock checkout action...';
       const res = await fetch('/api/test-stripe/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1074,22 +1137,43 @@ function renderTestStripeCheckoutHtml(session, order, items) {
 
 export function createWorkerHandler({ stripeAdapterFactory } = {}) {
   return {
-    async fetch(request, env) {
+    async fetch(request, env = {}) {
       if (request.method === 'OPTIONS') {
-        return jsonResponse(204, {});
+        return jsonResponse(204, {}, {}, request, env);
       }
 
       const urlObj = new URL(request.url);
       const pathname = urlObj.pathname;
       const baseUrl = `${urlObj.protocol}//${urlObj.host}`;
+      const isHttps = urlObj.protocol === 'https:' || request.headers.get('x-forwarded-proto') === 'https';
+      const isLocalhost = urlObj.hostname === '127.0.0.1' || urlObj.hostname === 'localhost';
+      const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '127.0.0.1';
 
       const d1 = env.DB;
       const r2 = env.MEDIA_BUCKET;
-      const adminPassword = env.TSC_ADMIN_PASSWORD || '';
-      const webhookSecret = env.STRIPE_WEBHOOK_SECRET || 'whsec_test_local_secret';
+      const adminPassword = String(env.TSC_ADMIN_PASSWORD || '').trim();
+      // Fail-closed: no default fallback webhook secret!
+      const webhookSecret = String(env.STRIPE_WEBHOOK_SECRET || '').trim();
       const taxRateBps = Number(env.TSC_MEMPHIS_TAX_RATE_BPS ?? 975);
       const ownerAlertEmail = env.TSC_OWNER_ALERT_EMAIL || 'info@tallslimcollins.com';
-      const stripe = env.STRIPE_ADAPTER || (stripeAdapterFactory ? stripeAdapterFactory(baseUrl, env) : null);
+
+      const allowLocalMock =
+        env.TSC_ALLOW_LOCAL_STRIPE_MOCK === 'true' &&
+        isLocalhost &&
+        !String(env.STRIPE_SECRET_KEY || '').trim().startsWith('sk_test_');
+
+      // Default Web-native Stripe adapter wired directly to Worker secrets!
+      const stripe =
+        env.STRIPE_ADAPTER ||
+        (stripeAdapterFactory
+          ? stripeAdapterFactory(baseUrl, env)
+          : createWebStripeAdapter({
+              secretKey: env.STRIPE_SECRET_KEY || '',
+              baseUrl,
+              allowLocalMock
+            }));
+
+      const reply = (status, data, headers = {}) => jsonResponse(status, data, headers, request, env);
 
       async function createAdminToken() {
         const exp = Date.now() + 12 * 60 * 60 * 1000;
@@ -1099,7 +1183,13 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
       }
 
       async function verifyAdminAuth() {
-        if (!adminPassword) return false;
+        // Fail closed if admin password is missing or too short
+        if (!adminPassword || adminPassword.length < 12) {
+          throw Object.assign(new Error('Studio Manager admin password is not configured. Failing closed.'), {
+            statusCode: 503,
+            code: 'ADMIN_AUTH_NOT_CONFIGURED'
+          });
+        }
         const authHeader = request.headers.get('authorization') || '';
         let token = '';
         if (authHeader.startsWith('Bearer ')) {
@@ -1153,25 +1243,28 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
       }
 
       try {
-        // 1. Stripe Webhook Endpoint
+        // 1. Stripe Webhook Endpoint (fails closed if STRIPE_WEBHOOK_SECRET is missing)
         if (request.method === 'POST' && pathname === '/api/webhooks/stripe') {
           const rawText = await request.text();
           const sigHeader = request.headers.get('stripe-signature');
           const event = await verifyStripeWebhookSignatureWeb(rawText, sigHeader, webhookSecret);
-          const result = await processStripeWebhookEventD1(d1, event, ownerAlertEmail);
-          return jsonResponse(200, { received: true, ...result });
+          const result = await processStripeWebhookEventD1(d1, event, env);
+          return reply(200, { received: true, ...result });
         }
 
         // 2. Public Catalog Endpoint
         if (request.method === 'GET' && pathname === '/api/public/catalog') {
+          const settings = await getStudioSettingsMap(d1);
           const { results: rows } = await d1.prepare(`
             SELECT * FROM artworks
             WHERE published = 1 AND photo_verified = 1
             ORDER BY CASE WHEN sku = 'TSC-ORIG-001' THEN 0 ELSE 1 END, sku ASC
           `).all();
-          return jsonResponse(200, {
+          return reply(200, {
             status: 'ok',
             environment: 'test',
+            stripe_mode: stripe.mode,
+            maintenance_mode: settings.maintenance_mode === '1' || settings.requires_post_restore_reconciliation === '1',
             tax_rate_bps: taxRateBps,
             pair_offer_rule: 'Any two eligible 16" × 16" stretched fabric pieces ($75 each) for $100 before tax.',
             pickup_notice: 'Local Memphis pickup only. Private pickup instructions are sent immediately after confirmed payment.',
@@ -1190,102 +1283,111 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             artworks.push(art);
           }
           const pricing = calculateBasketPricing(artworks, { taxRateBps });
-          return jsonResponse(200, { status: 'ok', pricing });
+          return reply(200, { status: 'ok', pricing });
         }
 
         // 4. Public Checkout Session Endpoint
         if (request.method === 'POST' && pathname === '/api/checkout/session') {
+          await enforceRateLimitD1(d1, `checkout:${clientIp}`, { maxRequests: 30, windowMs: 15 * 60 * 1000 });
           const payload = await request.json();
           const sessionInfo = await reserveAndCreateCheckoutSessionD1(d1, stripe, payload, { taxRateBps, originUrl: baseUrl });
-          return jsonResponse(201, { status: 'reserved', ...sessionInfo });
+          return reply(201, { status: 'reserved', ...sessionInfo });
         }
 
-        // 4b. Hosted Test Checkout UI & Simulator Endpoints (Test Mode Only)
-        if (request.method === 'GET' && pathname.startsWith('/test-stripe-checkout/')) {
-          const sessionId = decodeURIComponent(pathname.replace('/test-stripe-checkout/', '')).trim();
-          const order = await d1.prepare('SELECT * FROM orders WHERE stripe_session_id = ?').bind(sessionId).first();
-          if (!order) return jsonResponse(404, { error: 'Test checkout session not found.' });
-          const { results: items } = await d1.prepare('SELECT * FROM order_items WHERE order_id = ?').bind(order.order_id).all();
-          const session = (await stripe.getSession(sessionId)) || { id: sessionId };
-          return new Response(renderTestStripeCheckoutHtml(session, order, items), {
-            status: 200,
-            headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
-          });
-        }
+        // 4b. Isolated Local Mock Checkout Routes — HARD-BLOCKED (403) when real Stripe is configured or outside local mock mode!
+        if (pathname.startsWith('/test-stripe-checkout/') || pathname === '/api/test-stripe/complete') {
+          if (!allowLocalMock || stripe.isRealStripe) {
+            return reply(403, {
+              error: 'Simulated payment endpoints are disabled outside isolated localhost mock mode.',
+              code: 'SIMULATOR_DISABLED'
+            });
+          }
 
-        if (request.method === 'POST' && pathname === '/api/test-stripe/complete') {
-          const payload = await request.json();
-          const { session_id, order_id, action, customer_name, customer_email, simulate_delayed_webhook } = payload;
-          const order = await d1.prepare('SELECT * FROM orders WHERE order_id = ?').bind(order_id).first();
-          if (!order) return jsonResponse(404, { error: 'Order not found.' });
+          if (request.method === 'GET' && pathname.startsWith('/test-stripe-checkout/')) {
+            const sessionId = decodeURIComponent(pathname.replace('/test-stripe-checkout/', '')).trim();
+            const order = await d1.prepare('SELECT * FROM orders WHERE stripe_session_id = ?').bind(sessionId).first();
+            if (!order) return reply(404, { error: 'Test checkout session not found.' });
+            const { results: items } = await d1.prepare('SELECT * FROM order_items WHERE order_id = ?').bind(order.order_id).all();
+            const session = (await stripe.getSession(sessionId)) || { id: sessionId };
+            return new Response(renderTestStripeCheckoutHtml(session, order, items), {
+              status: 200,
+              headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
+            });
+          }
 
-          if (action === 'pay') {
-            // Update session in test adapter to paid
-            const sess = await stripe.getSession(session_id);
-            if (sess) {
-              sess.status = 'complete';
-              sess.payment_status = 'paid';
-              sess.payment_intent = `pi_test_${randomHex(8)}`;
-              sess.customer_details = {
-                name: customer_name || order.customer_name || 'Memphis Collector',
-                email: customer_email || order.customer_email || 'collector@example.com'
-              };
-            }
-            if (!simulate_delayed_webhook) {
-              await processStripeWebhookEventD1(d1, {
-                id: `evt_test_hosted_${randomHex(8)}`,
-                type: 'checkout.session.completed',
-                livemode: false,
-                data: {
-                  object: sess || {
-                    id: session_id,
-                    client_reference_id: order_id,
-                    currency: 'usd',
-                    amount_total: order.total_cents,
-                    payment_status: 'paid',
-                    payment_intent: `pi_test_${randomHex(8)}`,
-                    customer_details: {
-                      name: customer_name || order.customer_name || 'Memphis Collector',
-                      email: customer_email || order.customer_email || 'collector@example.com'
+          if (request.method === 'POST' && pathname === '/api/test-stripe/complete') {
+            const payload = await request.json();
+            const { session_id, order_id, action, customer_name, customer_email, simulate_delayed_webhook } = payload;
+            const order = await d1.prepare('SELECT * FROM orders WHERE order_id = ?').bind(order_id).first();
+            if (!order) return reply(404, { error: 'Order not found.' });
+
+            if (action === 'pay') {
+              const sess = await stripe.getSession(session_id);
+              if (sess) {
+                sess.status = 'complete';
+                sess.payment_status = 'paid';
+                sess.payment_intent = `pi_test_${randomHex(8)}`;
+                sess.customer_details = {
+                  name: customer_name || order.customer_name || 'Memphis Collector',
+                  email: customer_email || order.customer_email || 'collector@example.com'
+                };
+              }
+              if (!simulate_delayed_webhook) {
+                await processStripeWebhookEventD1(d1, {
+                  id: `evt_test_hosted_${randomHex(8)}`,
+                  type: 'checkout.session.completed',
+                  livemode: false,
+                  data: {
+                    object: sess || {
+                      id: session_id,
+                      client_reference_id: order_id,
+                      currency: 'usd',
+                      amount_total: order.total_cents,
+                      payment_status: 'paid',
+                      payment_intent: `pi_test_${randomHex(8)}`,
+                      customer_details: {
+                        name: customer_name || order.customer_name || 'Memphis Collector',
+                        email: customer_email || order.customer_email || 'collector@example.com'
+                      }
                     }
                   }
-                }
-              }, ownerAlertEmail);
-            }
-            return jsonResponse(200, {
-              status: simulate_delayed_webhook ? 'paid_on_stripe_webhook_delayed' : 'paid_and_webhook_processed',
-              redirect_url: `/custom-wall-art.html?checkout=success&order_token=${encodeURIComponent(order.public_token)}`
-            });
-          }
-
-          if (action === 'decline') {
-            await processStripeWebhookEventD1(d1, {
-              id: `evt_test_fail_${randomHex(8)}`,
-              type: 'payment_intent.payment_failed',
-              livemode: false,
-              data: {
-                object: {
-                  id: session_id,
-                  client_reference_id: order_id,
-                  last_payment_error: { message: 'Your card was declined (test card 4000...0002).' },
-                  release_reservation: payload.release_reservation === true
-                }
+                }, env);
               }
-            }, ownerAlertEmail);
-            return jsonResponse(200, {
-              status: 'payment_failed',
-              message: 'Your card was declined. Please try another payment method.'
-            });
-          }
+              return reply(200, {
+                status: simulate_delayed_webhook ? 'paid_on_stripe_webhook_delayed' : 'paid_and_webhook_processed',
+                redirect_url: `/custom-wall-art.html?checkout=success&order_token=${encodeURIComponent(order.public_token)}`
+              });
+            }
 
-          return jsonResponse(400, { error: 'Unsupported test checkout action.' });
+            if (action === 'decline') {
+              await processStripeWebhookEventD1(d1, {
+                id: `evt_test_fail_${randomHex(8)}`,
+                type: 'payment_intent.payment_failed',
+                livemode: false,
+                data: {
+                  object: {
+                    id: session_id,
+                    client_reference_id: order_id,
+                    last_payment_error: { message: 'Your card was declined (test card 4000...0002).' },
+                    release_reservation: payload.release_reservation === true
+                  }
+                }
+              }, env);
+              return reply(200, {
+                status: 'payment_failed',
+                message: 'Your card was declined. Please try another payment method.'
+              });
+            }
+
+            return reply(400, { error: 'Unsupported test checkout action.' });
+          }
         }
 
         // 5. Public Non-Guessable Tokenized Order Status Endpoint
         if (request.method === 'GET' && pathname === '/api/order/status') {
           const token = urlObj.searchParams.get('token') || '';
           if (!token || token.length < 32) {
-            return jsonResponse(403, { error: 'Valid non-guessable order token required.' });
+            return reply(403, { error: 'Valid non-guessable order token required.' });
           }
           const order = await d1.prepare(`
             SELECT order_id, order_state, payment_state, fulfillment_state,
@@ -1293,17 +1395,18 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
                    created_at, updated_at
             FROM orders WHERE public_token = ?
           `).bind(token).first();
-          if (!order) return jsonResponse(404, { error: 'Order not found.' });
+          if (!order) return reply(404, { error: 'Order not found.' });
           const { results: items } = await d1.prepare(`
             SELECT sku, title_snapshot, unit_price_cents, discount_share_cents, effective_price_cents
             FROM order_items WHERE order_id = ?
           `).bind(order.order_id).all();
           const receipt = await d1.prepare(`
-            SELECT subject, body_text, created_at FROM notifications
+            SELECT subject, body_text, delivery_status, provider_message_id, delivered_at, created_at
+            FROM notifications
             WHERE order_id = ? AND notification_type = 'customer_receipt'
           `).bind(order.order_id).first();
 
-          return jsonResponse(200, {
+          return reply(200, {
             order_id: order.order_id,
             order_state: order.order_state,
             payment_state: order.payment_state,
@@ -1325,9 +1428,10 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
 
         // 6. Public Commission Inquiry Form Endpoint
         if (request.method === 'POST' && pathname === '/api/commissions/inquire') {
+          await enforceRateLimitD1(d1, `commission:${clientIp}`, { maxRequests: 15, windowMs: 15 * 60 * 1000 });
           const payload = await request.json();
           if (payload.website_url_honeypot) {
-            return jsonResponse(200, { status: 'ok', message: 'Inquiry received.' });
+            return reply(200, { status: 'ok', message: 'Inquiry received.' });
           }
           const name = String(payload.name || '').trim();
           const email = String(payload.email || '').trim();
@@ -1342,7 +1446,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
           if (approxDimensions.length < 2) fieldErrors.approx_dimensions = 'Please include approximate wall or frame dimensions.';
 
           if (Object.keys(fieldErrors).length > 0) {
-            return jsonResponse(400, {
+            return reply(400, {
               error: 'Please check the highlighted form fields.',
               field_errors: fieldErrors,
               fallback_contact: ownerAlertEmail
@@ -1382,7 +1486,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             )
           ]);
 
-          return jsonResponse(201, {
+          return reply(201, {
             status: 'submitted',
             commission_id: commissionId,
             message: `Thank you, ${name}. Your custom wall art inquiry (${commissionId}) has been logged for Stevan. All custom works are priced by individual quote.`,
@@ -1390,28 +1494,30 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
           });
         }
 
-        // 7. Admin Login Endpoint
+        // 7. Admin Login Endpoint (with rate limiting, fail-closed secret check, and Secure cookie in HTTPS)
         if (request.method === 'POST' && pathname === '/api/admin/login') {
+          if (!adminPassword || adminPassword.length < 12) {
+            return reply(503, { error: 'Studio Manager admin password is not configured. Failing closed.' });
+          }
           const payload = await request.json();
           const pw = String(payload.password || '');
-          if (!adminPassword || !timingSafeEqualHex(pw, adminPassword)) {
-            return jsonResponse(401, { error: 'Invalid Studio Manager credentials.' });
+          if (!timingSafeEqualHex(pw, adminPassword)) {
+            await enforceRateLimitD1(d1, `admin_login_fail:${clientIp}`, { maxRequests: 5, windowMs: 15 * 60 * 1000 });
+            return reply(401, { error: 'Invalid Studio Manager credentials.' });
           }
           const token = await createAdminToken();
-          return jsonResponse(
-            200,
-            { status: 'authenticated', token },
-            { 'Set-Cookie': `tsc_admin_token=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Strict` }
-          );
+          const cookieFlags = `tsc_admin_token=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Strict${isHttps ? '; Secure' : ''}`;
+          return reply(200, { status: 'authenticated', token }, { 'Set-Cookie': cookieFlags });
         }
 
         // 8. Protected Admin Endpoints
         if (pathname.startsWith('/api/admin/')) {
           if (!(await verifyAdminAuth())) {
-            return jsonResponse(401, { error: 'Unauthorized: Owner authentication required.' });
+            return reply(401, { error: 'Unauthorized: Owner authentication required.' });
           }
 
           if (request.method === 'GET' && pathname === '/api/admin/dashboard') {
+            const settings = await getStudioSettingsMap(d1);
             const { results: rawArtworks } = await d1.prepare('SELECT * FROM artworks ORDER BY sku ASC').all();
             const artworks = (rawArtworks || []).map(a => ({ ...a, images: JSON.parse(a.image_refs_json || '[]') }));
 
@@ -1433,9 +1539,10 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             const totalExpensesCents = (expenses || []).reduce((s, e) => s + Number(e.amount_cents), 0);
             const netProfitCents = grossSalesBeforeTaxCents - processorFeesCents - totalExpensesCents;
 
-            return jsonResponse(200, {
+            return reply(200, {
               environment: 'test',
-              runtime: 'cloudflare_workers_d1_r2_compatible',
+              stripe_mode: stripe.mode,
+              settings,
               financials: {
                 gross_revenue_ex_tax_cents: grossSalesBeforeTaxCents,
                 sales_tax_collected_liability_cents: taxCollectedCents,
@@ -1451,11 +1558,37 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             });
           }
 
+          // Toggle Maintenance Mode
+          if (request.method === 'POST' && pathname === '/api/admin/maintenance') {
+            const payload = await request.json();
+            const enable = payload.enabled === true;
+            const settings = await getStudioSettingsMap(d1);
+            if (!enable && settings.requires_post_restore_reconciliation === '1') {
+              return reply(409, {
+                error: 'Cannot exit Maintenance Mode after a backup restore until Stripe reconciliation (`POST /api/admin/reconcile`) completes.'
+              });
+            }
+            await setStudioSetting(d1, 'maintenance_mode', enable ? '1' : '0');
+            const nowIso = new Date().toISOString();
+            await d1.prepare(`INSERT INTO audit_log (action, actor, timestamp, affected_ids, reason) VALUES (?, ?, ?, ?, ?)`)
+              .bind(enable ? 'enable_maintenance_mode' : 'disable_maintenance_mode', 'owner', nowIso, JSON.stringify(['studio_settings']), payload.reason || '')
+              .run();
+            return reply(200, { status: 'updated', maintenance_mode: enable });
+          }
+
+          // Retry pending/failed notifications
+          if (request.method === 'POST' && pathname === '/api/admin/notifications/retry') {
+            let body = {};
+            try { body = await request.json(); } catch (_) {}
+            const outcomes = await dispatchQueuedNotificationsD1(d1, env, { orderId: body.order_id || null });
+            return reply(200, { status: 'dispatched', outcomes });
+          }
+
           if (request.method === 'POST' && pathname === '/api/admin/artworks') {
             const payload = await request.json();
             const sku = String(payload.sku || '').trim().toUpperCase();
             if (!/^[A-Z0-9-]{3,32}$/.test(sku)) {
-              return jsonResponse(400, { error: 'Valid SKU (e.g. TSC-ORIG-002) is required.' });
+              return reply(400, { error: 'Valid SKU (e.g. TSC-ORIG-002) is required.' });
             }
             const existing = await d1.prepare('SELECT * FROM artworks WHERE sku = ?').bind(sku).first();
             const nowIso = new Date().toISOString();
@@ -1470,7 +1603,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             const condition = String(payload.condition ?? existing?.condition ?? 'NewCondition').trim();
             const priceCents = Number(payload.price_cents ?? existing?.price_cents ?? 0);
             if (!Number.isInteger(priceCents) || priceCents <= 0) {
-              return jsonResponse(400, { error: 'price_cents must be a positive integer.' });
+              return reply(400, { error: 'price_cents must be a positive integer.' });
             }
 
             const priorPriceCents =
@@ -1479,7 +1612,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
                 : existing?.prior_price_cents ?? null;
 
             if (priorPriceCents !== null && (!Number.isInteger(priorPriceCents) || priorPriceCents <= priceCents)) {
-              return jsonResponse(400, { error: 'prior_price_cents must be strictly greater than current price_cents.' });
+              return reply(400, { error: 'prior_price_cents must be strictly greater than current price_cents.' });
             }
 
             const pairGroup = payload.pair_group !== undefined ? (payload.pair_group || null) : (existing?.pair_group ?? null);
@@ -1492,7 +1625,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             const published = payload.published !== undefined ? (payload.published ? 1 : 0) : (existing?.published ?? 0);
 
             if (published === 1 && (images.length === 0 || !photoVerified || (!title && !descriptiveLabel))) {
-              return jsonResponse(400, {
+              return reply(400, {
                 error: 'Cannot publish artwork until at least one verified photo and a confirmed title or descriptive label are attached.'
               });
             }
@@ -1530,16 +1663,16 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             }
 
             const updated = await d1.prepare('SELECT * FROM artworks WHERE sku = ?').bind(sku).first();
-            return jsonResponse(200, { status: 'saved', artwork: { ...updated, images: JSON.parse(updated.image_refs_json || '[]') } });
+            return reply(200, { status: 'saved', artwork: { ...updated, images: JSON.parse(updated.image_refs_json || '[]') } });
           }
 
           if (request.method === 'DELETE' && pathname.startsWith('/api/admin/artworks/')) {
             const sku = decodeURIComponent(pathname.replace('/api/admin/artworks/', '')).trim();
             const art = await d1.prepare('SELECT * FROM artworks WHERE sku = ?').bind(sku).first();
-            if (!art) return jsonResponse(404, { error: 'Artwork not found.' });
+            if (!art) return reply(404, { error: 'Artwork not found.' });
             const hasOrderHistory = await d1.prepare('SELECT 1 FROM order_items WHERE sku = ? LIMIT 1').bind(sku).first();
             if (art.stock_state === 'sold' || hasOrderHistory) {
-              return jsonResponse(409, {
+              return reply(409, {
                 error: 'Permanent deletion of sold artwork history is prohibited. Sold works are retained in the permanent studio archive.'
               });
             }
@@ -1550,14 +1683,14 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
                 'delete_draft_artwork', 'owner', nowIso, JSON.stringify([sku]), 'Deleted unsold draft SKU'
               )
             ]);
-            return jsonResponse(200, { status: 'deleted', sku });
+            return reply(200, { status: 'deleted', sku });
           }
 
           if (request.method === 'POST' && pathname === '/api/admin/upload-photo') {
             const payload = await request.json();
             const alt = String(payload.alt || '').trim();
             if (alt.length < 4) {
-              return jsonResponse(400, { error: 'Accessible alt text is required for every artwork photo.' });
+              return reply(400, { error: 'Accessible alt text is required for every artwork photo.' });
             }
             const bytes = base64ToUint8Array(payload.base64);
             const { ext, contentType } = validateImageUploadBytes({
@@ -1576,7 +1709,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             await d1.prepare(`INSERT INTO audit_log (action, actor, timestamp, affected_ids, reason) VALUES (?, ?, ?, ?, ?)`)
               .bind('upload_artwork_photo', 'owner', nowIso, JSON.stringify([r2Key]), alt)
               .run();
-            return jsonResponse(201, { status: 'uploaded', image: { url: publicUrl, r2_key: r2Key, alt } });
+            return reply(201, { status: 'uploaded', image: { url: publicUrl, r2_key: r2Key, alt } });
           }
 
           if (request.method === 'POST' && pathname === '/api/admin/external-sale') {
@@ -1593,7 +1726,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
               customerPhone: payload.customer_phone || '',
               pickupNotes: payload.pickup_notes || ''
             });
-            return jsonResponse(201, { status: 'recorded', ...sale });
+            return reply(201, { status: 'recorded', ...sale });
           }
 
           if (request.method === 'POST' && pathname === '/api/admin/orders/pickup') {
@@ -1601,7 +1734,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             const orderId = String(payload.order_id || '');
             const state = String(payload.fulfillment_state || '');
             if (!['pickup_pending', 'pickup_scheduled', 'collected'].includes(state)) {
-              return jsonResponse(400, { error: 'Invalid fulfillment_state.' });
+              return reply(400, { error: 'Invalid fulfillment_state.' });
             }
             const nowIso = new Date().toISOString();
             const result = await d1.prepare(`
@@ -1609,11 +1742,11 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
               SET fulfillment_state = ?, pickup_notes_private = COALESCE(?, pickup_notes_private), updated_at = ?
               WHERE order_id = ?
             `).bind(state, payload.pickup_notes ?? null, nowIso, orderId).run();
-            if (!result.meta?.changes) return jsonResponse(404, { error: 'Order not found.' });
+            if (!result.meta?.changes) return reply(404, { error: 'Order not found.' });
             await d1.prepare(`INSERT INTO audit_log (action, actor, timestamp, affected_ids, reason) VALUES (?, ?, ?, ?, ?)`)
               .bind('update_pickup_status', 'owner', nowIso, JSON.stringify([orderId]), `Fulfillment -> ${state}`)
               .run();
-            return jsonResponse(200, { status: 'updated', order_id: orderId, fulfillment_state: state });
+            return reply(200, { status: 'updated', order_id: orderId, fulfillment_state: state });
           }
 
           if (request.method === 'POST' && pathname === '/api/admin/orders/refund') {
@@ -1623,24 +1756,28 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
               confirmReturnCondition: payload.confirm_return_condition === true,
               reason: payload.reason || ''
             });
-            return jsonResponse(200, result);
+            return reply(200, result);
           }
 
           if (request.method === 'POST' && pathname === '/api/admin/reconcile') {
             let body = {};
             try { body = await request.json(); } catch (_) {}
-            const results = await reconcileStaleReservationsD1(d1, stripe, {
-              ownerAlertEmail,
+            const outcome = await reconcileStaleReservationsD1(d1, stripe, {
+              env,
               includeActiveUnexpired: body.include_active_unexpired === true
             });
-            return jsonResponse(200, { status: 'reconciled', results });
+            return reply(200, {
+              status: 'reconciled',
+              results: outcome.reservations,
+              notifications: outcome.notifications
+            });
           }
 
           if (request.method === 'POST' && pathname === '/api/admin/commissions/quote') {
             const payload = await request.json();
             const commId = String(payload.commission_id || '');
             const comm = await d1.prepare('SELECT * FROM commissions WHERE commission_id = ?').bind(commId).first();
-            if (!comm) return jsonResponse(404, { error: 'Commission inquiry not found.' });
+            if (!comm) return reply(404, { error: 'Commission inquiry not found.' });
 
             const nowIso = new Date().toISOString();
             const quoteCents = payload.quote_cents !== undefined ? Number(payload.quote_cents) : comm.quote_cents;
@@ -1662,16 +1799,16 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
               )
             ]);
             const updated = await d1.prepare('SELECT * FROM commissions WHERE commission_id = ?').bind(commId).first();
-            return jsonResponse(200, { status: 'updated', commission: updated });
+            return reply(200, { status: 'updated', commission: updated });
           }
 
           if (request.method === 'POST' && pathname === '/api/admin/commissions/checkout') {
             const payload = await request.json();
             const commId = String(payload.commission_id || '');
             const comm = await d1.prepare('SELECT * FROM commissions WHERE commission_id = ?').bind(commId).first();
-            if (!comm) return jsonResponse(404, { error: 'Commission not found.' });
+            if (!comm) return reply(404, { error: 'Commission not found.' });
             if (!comm.quote_cents || comm.quote_cents <= 0 || !['accepted', 'deposit_paid', 'in_progress'].includes(comm.status)) {
-              return jsonResponse(409, {
+              return reply(409, {
                 error: 'Commission checkout is blocked until owner sets a quote and marks scope accepted.'
               });
             }
@@ -1681,7 +1818,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
                 ? Number(comm.deposit_required_cents || Math.round(comm.quote_cents / 2))
                 : Number(comm.quote_cents - comm.deposit_paid_cents);
             if (amountCents <= 0) {
-              return jsonResponse(400, { error: 'Positive payment amount required for commission checkout.' });
+              return reply(400, { error: 'Positive payment amount required for commission checkout.' });
             }
             const orderId = `TSC-COMORD-${Date.now()}`;
             const publicToken = randomHex(24);
@@ -1705,9 +1842,10 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
                 ]
               },
               expiresAtUnix: Math.floor(Date.now() / 1000) + 3600,
-              customerEmail: comm.customer_email
+              customerEmail: comm.customer_email,
+              originUrl: baseUrl
             });
-            return jsonResponse(201, { status: 'created', commission_id: commId, stage, amount_cents: amountCents, checkout_url: session.url });
+            return reply(201, { status: 'created', commission_id: commId, stage, amount_cents: amountCents, checkout_url: session.url });
           }
 
           if (request.method === 'POST' && pathname === '/api/admin/expenses') {
@@ -1723,7 +1861,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
                 'record_expense', 'owner', nowIso, JSON.stringify([expenseId]), payload.description || ''
               )
             ]);
-            return jsonResponse(201, { status: 'recorded', expense_id: expenseId });
+            return reply(201, { status: 'recorded', expense_id: expenseId });
           }
 
           if (request.method === 'GET' && pathname.startsWith('/api/admin/export/')) {
@@ -1748,7 +1886,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
                 csvLines.push(toCsvRow([o.order_id, o.channel, o.total_cents - o.tax_cents, o.tax_cents, o.total_cents, o.created_at]));
               }
             } else {
-              return jsonResponse(400, { error: 'Unsupported export type. Use inventory, orders, or tax.' });
+              return reply(400, { error: 'Unsupported export type. Use inventory, orders, or tax.' });
             }
             return new Response(csvLines.join('\n'), {
               status: 200,
@@ -1759,21 +1897,22 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
             });
           }
 
-          // Portable D1 + R2 Database & Photo Backup Snapshot
           if (request.method === 'POST' && pathname === '/api/admin/backup') {
             const snap = await createD1AndR2BackupSnapshot(d1, r2);
             const nowIso = new Date().toISOString();
             await d1.prepare(`INSERT INTO audit_log (action, actor, timestamp, affected_ids, reason) VALUES (?, ?, ?, ?, ?)`)
               .bind('create_d1_r2_backup', 'owner', nowIso, JSON.stringify([snap.snapshot_id]), `D1+R2 backup (${snap.media_count} media files)`)
               .run();
-            return jsonResponse(201, { status: 'backed_up', ...snap });
+            return reply(201, { status: 'backed_up', ...snap });
           }
 
-          // Portable D1 + R2 Database & Photo Restore
           if (request.method === 'POST' && pathname === '/api/admin/restore') {
             const payload = await request.json();
-            const restored = await restoreD1AndR2BackupSnapshot(d1, r2, String(payload.snapshot_id || ''));
-            return jsonResponse(200, restored);
+            const restored = await restoreD1AndR2BackupSnapshot(d1, r2, String(payload.snapshot_id || ''), {
+              maxAgeHours: Number(payload.max_age_hours ?? 24),
+              allowOlderSnapshot: payload.allow_older_snapshot === true
+            });
+            return reply(200, restored);
           }
         }
 
@@ -1781,7 +1920,7 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
         if (request.method === 'GET' && pathname.startsWith('/studio-uploads/')) {
           const fileName = pathname.replace('/studio-uploads/', '').replace(/[^a-zA-Z0-9._-]/g, '');
           const obj = await r2.get(`uploads/${fileName}`);
-          if (!obj) return jsonResponse(404, { error: 'Image not found in R2.' });
+          if (!obj) return reply(404, { error: 'Image not found in R2.' });
           const ab = await obj.arrayBuffer();
           return new Response(ab, {
             status: 200,
@@ -1793,9 +1932,38 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
           });
         }
 
-        return null;
+        // 10. Explicitly serve Admin UI and Storefront Widget JS directly from the Cloudflare Worker!
+        if (request.method === 'GET' && (pathname === '/admin' || pathname === '/admin/')) {
+          return new Response(ADMIN_HTML, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Frame-Options': 'DENY',
+              'X-Content-Type-Options': 'nosniff'
+            }
+          });
+        }
+
+        if (
+          request.method === 'GET' &&
+          (pathname === '/studio-manager/tsc-wall-art-widget.js' || pathname === '/studio-manager/public/tsc-wall-art-widget.js')
+        ) {
+          return new Response(WIDGET_JS, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/javascript; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+              'Access-Control-Allow-Origin': '*'
+            }
+          });
+        }
+
+        // 11. Always return a valid 404 Response for unmatched routes in Cloudflare Workers
+        return reply(404, { error: 'Endpoint not found.', path: pathname }, { 'X-Worker-Unmatched': '1' });
       } catch (err) {
-        return jsonResponse(err.statusCode || 500, {
+        return reply(err.statusCode || 500, {
           error: err.message || 'Internal Studio Manager Worker error.',
           code: err.code || 'INTERNAL_ERROR'
         });
