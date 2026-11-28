@@ -15,7 +15,7 @@ import {
   buildOrderNotificationMessages,
   dispatchQueuedNotificationsD1
 } from './notification-service.mjs';
-import { ADMIN_HTML, WIDGET_JS } from './static-assets.mjs';
+import { ADMIN_HTML, WIDGET_JS, STOREFRONT_STAGING_HTML } from './static-assets.mjs';
 
 const encoder = new TextEncoder();
 
@@ -1243,6 +1243,41 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
       }
 
       try {
+        // 0. Non-Sensitive Staging Readiness & Binding Health Probe
+        if (request.method === 'GET' && pathname === '/api/health') {
+          let d1Ready = false;
+          let seededCount = 0;
+          try {
+            const row = await d1.prepare('SELECT COUNT(*) AS cnt FROM artworks').first();
+            d1Ready = true;
+            seededCount = Number(row?.cnt ?? 0);
+          } catch (_) {}
+          let r2Ready = false;
+          try {
+            if (r2 && typeof r2.list === 'function') {
+              await r2.list({ prefix: 'uploads/' });
+              r2Ready = true;
+            }
+          } catch (_) {}
+          const settings = d1Ready ? await getStudioSettingsMap(d1) : {};
+          return reply(200, {
+            status: d1Ready && r2Ready ? 'ok' : 'degraded',
+            environment: env.TSC_ENVIRONMENT || 'test',
+            d1_ready: d1Ready,
+            r2_ready: r2Ready,
+            seeded_artwork_count: seededCount,
+            stripe_mode: stripe.mode,
+            stripe_test_key_configured: stripe.isRealStripe === true,
+            stripe_webhook_secret_configured: webhookSecret.length >= 8,
+            admin_password_configured: adminPassword.length >= 12,
+            notification_transport_configured: Boolean(
+              env.RESEND_API_KEY || env.TSC_NOTIFICATION_WEBHOOK_URL || typeof env.NOTIFICATION_TRANSPORT === 'function'
+            ),
+            simulator_disabled: !allowLocalMock || stripe.isRealStripe,
+            maintenance_mode: settings.maintenance_mode === '1' || settings.requires_post_restore_reconciliation === '1'
+          });
+        }
+
         // 1. Stripe Webhook Endpoint (fails closed if STRIPE_WEBHOOK_SECRET is missing)
         if (request.method === 'POST' && pathname === '/api/webhooks/stripe') {
           const rawText = await request.text();
@@ -1956,6 +1991,17 @@ export function createWorkerHandler({ stripeAdapterFactory } = {}) {
               'Cache-Control': 'no-store',
               'X-Content-Type-Options': 'nosniff',
               'Access-Control-Allow-Origin': '*'
+            }
+          });
+        }
+
+        if (request.method === 'GET' && (pathname === '/custom-wall-art.html' || pathname === '/staging-storefront')) {
+          return new Response(STOREFRONT_STAGING_HTML, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff'
             }
           });
         }

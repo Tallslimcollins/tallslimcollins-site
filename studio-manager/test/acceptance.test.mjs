@@ -716,7 +716,26 @@ test('7. Milestone A3 Cloudflare Worker Hardening: Zero Node Imports, Web-Native
       );
       assert.equal(rateLimitedLogin.status, 429, '6th failed admin login from same IP must return 429 Too Many Requests');
 
-      // 6. Standalone Worker serves `/admin`, `/studio-manager/public/tsc-wall-art-widget.js`, and returns 404 Response for unmatched routes
+      // 6. Standalone Worker serves `/api/health`, `/admin`, `/custom-wall-art.html`, `/studio-manager/public/tsc-wall-art-widget.js`, and returns 404 Response for unmatched routes
+      const healthRes = await defaultWorker.fetch(
+        new Request('https://tsc-studio-manager-staging.workers.dev/api/health'),
+        stagingEnv
+      );
+      assert.equal(healthRes.status, 200);
+      const healthJson = await healthRes.json();
+      assert.equal(healthJson.status, 'ok');
+      assert.equal(healthJson.d1_ready, true);
+      assert.equal(healthJson.r2_ready, true);
+      assert.equal(healthJson.stripe_test_key_configured, true);
+      assert.equal(healthJson.simulator_disabled, true);
+
+      const workerStorefrontRes = await defaultWorker.fetch(
+        new Request('https://tsc-studio-manager-staging.workers.dev/custom-wall-art.html'),
+        stagingEnv
+      );
+      assert.equal(workerStorefrontRes.status, 200);
+      assert.ok((await workerStorefrontRes.text()).includes('tsc-wall-art-widget.js'));
+
       const workerAdminRes = await defaultWorker.fetch(
         new Request('https://tsc-studio-manager-staging.workers.dev/admin'),
         stagingEnv
