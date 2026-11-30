@@ -166,10 +166,12 @@
     ]
   }
   </script>
-  <link rel="preload" as="image" fetchpriority="high" href="assets/counter1/00-decadence-manor-design.webp" imagesrcset="assets/counter1/00-decadence-manor-design-600w.webp 600w, assets/counter1/00-decadence-manor-design.webp 1200w" imagesizes="(max-width: 768px) 100vw, 540px" type="image/webp">
+  <link rel="preload" as="image" fetchpriority="high" href="assets/counter1/00-decadence-manor-design.webp" imagesrcset="assets/counter1/00-decadence-manor-design-600w.webp 600w, assets/counter1/00-decadence-manor-design-750w.webp 750w, assets/counter1/00-decadence-manor-design.webp 1200w" imagesizes="(max-width: 768px) calc(100vw - 36px), 540px" type="image/webp">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet"></noscript>
   <style>
     :root {
       /* Main Site & Dossier Ground */
@@ -1328,8 +1330,8 @@
     <a href="#top" class="header-scroll-banner">
       <img
         src="assets/logos/tsc-scrollwork-header-studio.webp"
-        srcset="assets/logos/tsc-scrollwork-header-studio-640w.webp 640w, assets/logos/tsc-scrollwork-header-studio.webp 1376w"
-        sizes="(max-width: 768px) 100vw, 1120px"
+        srcset="assets/logos/tsc-scrollwork-header-studio-640w.webp 640w, assets/logos/tsc-scrollwork-header-studio-750w.webp 750w, assets/logos/tsc-scrollwork-header-studio.webp 1376w"
+        sizes="(max-width: 768px) calc(100vw - 24px), 1120px"
         width="1376"
         height="301"
         alt="Tallslimcollins Studio — Ornate Wrench, Paintbrush &amp; Scrollwork Header"
@@ -1372,8 +1374,8 @@
             <div class="hero-card-img-wrap">
               <img
                 src="assets/counter1/00-decadence-manor-design.webp"
-                srcset="assets/counter1/00-decadence-manor-design-600w.webp 600w, assets/counter1/00-decadence-manor-design.webp 1200w"
-                sizes="(max-width: 768px) 100vw, 540px"
+                srcset="assets/counter1/00-decadence-manor-design-600w.webp 600w, assets/counter1/00-decadence-manor-design-750w.webp 750w, assets/counter1/00-decadence-manor-design.webp 1200w"
+                sizes="(max-width: 768px) calc(100vw - 36px), 540px"
                 width="1200"
                 height="1200"
                 alt="Decadence Manor — Memphis Lost Midtown Artwork by Stevan Collins Lazich"
@@ -1500,7 +1502,7 @@
 
           <article class="visual-card">
             <div class="visual-card-img">
-              <img src="assets/counter1/01-antenna-club-design.webp" width="800" height="800" alt="The Antenna Club 1588 Madison Ave Memphis Punk History Wearable Art by TallSlimCollins" loading="lazy" decoding="async">
+              <img src="assets/counter1/01-antenna-club-design.webp" srcset="assets/counter1/01-antenna-club-design-600w.webp 600w, assets/counter1/01-antenna-club-design.webp 800w" sizes="(max-width: 768px) calc(100vw - 36px), 360px" width="800" height="800" alt="The Antenna Club 1588 Madison Ave Memphis Punk History Wearable Art by TallSlimCollins" loading="lazy" decoding="async">
             </div>
             <div class="visual-card-body">
               <div>
@@ -1508,7 +1510,7 @@
                 <h3 class="visual-card-title">The Antenna Club</h3>
               </div>
               <div class="visual-card-actions">
-                <a href="story-antenna-club.html" class="btn btn-dark">Story &amp; Merch &rarr;</a>
+                <a href="story-antenna-club.html" class="btn btn-dark" aria-label="The Antenna Club Story &amp; Merch">Story &amp; Merch &rarr;</a>
                 <a href="https://tallslimcollins.threadless.com/designs/antenna-club-memphis-after-dark-1588-madison-ave" target="_blank" rel="noopener" class="btn btn-outline-dark">Shop &nearr;</a>
               </div>
             </div>
@@ -1524,7 +1526,7 @@
                 <h3 class="visual-card-title">Babylon Café</h3>
               </div>
               <div class="visual-card-actions">
-                <a href="story-babylon-cafe.html" class="btn btn-dark">Story &amp; Merch &rarr;</a>
+                <a href="story-babylon-cafe.html" class="btn btn-dark" aria-label="Babylon Café Story &amp; Merch">Story &amp; Merch &rarr;</a>
                 <a href="https://tallslimcollins.threadless.com/designs/babylon-after-dark-lost-memphis/everyone/t-shirt/extra-soft?variation=front&color=forest_green" target="_blank" rel="noopener" class="btn btn-outline-dark">Shop &nearr;</a>
               </div>
             </div>
