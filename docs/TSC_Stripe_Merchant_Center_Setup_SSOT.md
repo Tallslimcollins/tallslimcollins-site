@@ -25,7 +25,9 @@ All three policy pages are live (`HTTP 200 OK`), linked in site footers (`index.
 
 ## 2. Live Direct-Sale Artwork Catalog & Stripe Payment Links (`[live]`)
 
-All 7 buttons on `https://tallslimcollins.com/custom-wall-art.html` point to **Dashboard-editable, single-product, single-use (`Limit payments = 1`) Stripe Payment Links** with uploaded artwork photos, descriptions, US shipping address collection, matching shipping rates, and automatic TN tax calculation:
+All 7 buttons on `https://tallslimcollins.com/custom-wall-art.html` point to **Dashboard-editable, single-product, single-use (`Limit payments = 1`) Stripe Payment Links** with uploaded artwork photos, descriptions, US shipping address collection, matching shipping rates, and automatic TN tax calculation.
+
+> **Locked Pricing Rule (Stevan, Dec 4, 2026):** **NO 2-for-$100 bundle discount.** All six 16"×16"×1.5" stretched fabric works are strictly **`$75.00` each** (+ `$20.00` US shipping or `$0` Memphis pickup, + applicable sales tax). Do not re-introduce any 2-for-$100 offer on the site, feeds, or future `studio-manager` deployments.
 
 | SKU | Artwork Title | Dimensions | Price (excl. tax) | US Shipping / Pickup | Landing Anchor (`tallslimcollins.com`) | Live Stripe Payment Link (`buy.stripe.com`) |
 | :--- | :--- | :--- | ---: | :--- | :--- | :--- |
@@ -56,9 +58,11 @@ All 7 buttons on `https://tallslimcollins.com/custom-wall-art.html` point to **D
 - **[live] Branding & Checkout Policies:**
   - Branding: TallSlimCollins seal/logo uploaded, Brand color `#517A71` (Deep Sage), Accent `#C5A059` (Antique Gold).
   - Store Policies ON: 14-day Return & Refund policy (`https://tallslimcollins.com/return-policy.html`), Terms & Privacy links ON, Contact Info shows email + website only (phone & street address hidden on Checkout).
-- **[live] Payment Methods:**
-  - **ON (US):** Cards, Apple Pay, **Google Pay** (enabled Dec 3), Link, Cash App Pay, Amazon Pay.
-  - **OFF:** **Affirm** & **Klarna** (disabled Dec 3 — reserved for future `$650+` works), Afterpay/Clearpay, ACH Direct Debit.
+- **[live] Payment Methods (6 US-relevant ON / 32 OFF):**
+  - **ON (6 US-only):** Cards, Apple Pay, **Google Pay** (enabled Dec 3), Link, Cash App Pay, Amazon Pay.
+  - **OFF (32):** **Affirm** & **Klarna** (disabled Dec 3 — reserved for future `$650+` works), all 6 non-US wallets (`MB WAY`, `Satispay`, `Bancontact`, `BLIK`, `EPS`, `Pix` disabled Dec 4), Afterpay/Clearpay, ACH Direct Debit.
+- **[live] Fraud / Radar Standard (Pay-As-You-Go — ZERO paid add-ons):**
+  - Free built-in rules **ON**: `3D Secure` (`Request 3DS`), `Block CVC mismatch`, `Block ZIP/postal mismatch`, `Default Stripe block lists` (plus active Fraudulent Dispute & Fraudulent Non-Card risk controls).
 - **[live] Tax (Pay-As-You-Go — `$0/month` subscription):**
   - `Include tax in prices` = **No (tax-exclusive)**; `Taxes on shipping` = **Determine automatically**.
   - **Tennessee** registration = **Collecting** (Tax Basic pay-as-you-go: `0.5%` on TN Payment Link orders, `$0.00` on out-of-state orders; Automatic Tax Filing = **OFF**, annual TNTAP filing due Jan 20).
@@ -67,7 +71,7 @@ All 7 buttons on `https://tallslimcollins.com/custom-wall-art.html` point to **D
   1. `Standard US Shipping` — `$20.00 USD` (5–10 business days, tax: Determine automatically)
   2. `Oversized Flat-Rate US Shipping` — `$40.00 USD` (5–11 business days, tax: Determine automatically)
   3. `Local Memphis Studio Pickup (By Appointment)` — `$0.00 USD` (1–2 business days)
-- **[live] Receipts & Alerts:** Customer **Successful payment receipts = ON** (`info@tallslimcollins.com` reply-to); Owner alerts (`tallslimcollins@gmail.com`) = **ON** for payments, disputes, fraud, and payouts.
+- **[live] Receipts & Alerts:** Customer **Successful payment receipts = ON** & **Refund receipts = ON** (`info@tallslimcollins.com` reply-to); Owner alerts (`tallslimcollins@gmail.com`) = **ON** for payments, disputes, fraud, **elevated-risk payments**, and payouts.
 
 ---
 
@@ -84,10 +88,9 @@ All 7 buttons on `https://tallslimcollins.com/custom-wall-art.html` point to **D
 
 ---
 
-## 5. Pending Optional Cleanups (`[needs-review]`)
+## 5. Remaining Housekeeping (`[needs-review]`)
 
 1. **Stripe Payment Links:** Deactivate the 7 legacy `Nov 29` API links so only the 7 new Dec 3–4 links remain active.
-2. **Stripe Optional Hardening:** Turn ON Customer **Refund receipts** (`/settings/emails`); disable the 6 non-US payment methods (`MB WAY`, `Satispay`, `Bancontact`, `BLIK`, `EPS`, `Pix`); enable free built-in **Radar** rules (highest risk, failed CVC, failed ZIP) + `Elevated risk` owner alert.
-3. **Merchant Center Access:** Accept pending `info@tallslimcollins.com` email-access invite in inbox.
-4. **TNTAP Housekeeping:** Log into `tntap.tn.gov/eservices/` to update business location address and check the Shopify-era balance ahead of annual Jan 20 filing.
-5. **Future Milestone A/B (`studio-manager`):** Worktree branch `tsc_stripe_merchant_setup` / `feature/studio-manager-phase-1` remains untouched for later unified cart + 2-for-$100 bundle + direct Printify fulfillment.
+2. **Merchant Center Access:** Accept pending `info@tallslimcollins.com` email-access invite in inbox.
+3. **TNTAP Housekeeping:** Log into `tntap.tn.gov/eservices/` to update business location address and check the Shopify-era balance ahead of annual Jan 20 filing.
+4. **Future Milestone A/B (`studio-manager`):** Worktree branch `tsc_stripe_merchant_setup` / `feature/studio-manager-phase-1` remains parked untouched for later iPhone inventory publishing + direct Printify fulfillment (**must strip the legacy `2-for-$100` bundle pricing before ever deploying**).
