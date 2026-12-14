@@ -1,5 +1,9 @@
 # TallSlimCollins Studio — Live Stripe, Google Merchant Center, Meta Feed & Store Policies SSOT
 
+> **DECEMBER 14, 2026 — CURRENT FULFILLMENT RULE (supersedes all earlier shipping instructions below):** All physical wall art sold directly by TallSlimCollins Studio is Memphis local only: free studio pickup by appointment or $40 local delivery by arrangement; no shipping. Existing artwork prices and single-sale restrictions remain unchanged. The seven current website Stripe links now offer free pickup only with a checkout message directing customers to contact the studio for $40 delivery. A dedicated $40 local delivery checkout rate still needs to be configured in Stripe Dashboard. Do not restore nationwide shipping or old rates. External merchandise storefronts retain their own shipping policies.
+
+
+
 **Last Verified:** December 4, 2026  
 **Business Lane:** TallSlimCollins Studio (`tallslimcollins.com`) — strictly separate from Home Revival by Stevan Collins Lazich (`stevancollinslazich.com`)  
 **Repository:** `Tallslimcollins/tallslimcollins-site` (branch `main`, GitHub Pages live at `https://tallslimcollins.com`)  
